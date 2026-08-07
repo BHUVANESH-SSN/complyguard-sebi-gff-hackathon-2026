@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { importObligationsCsv, submitReviewDecision, uploadCircular } from "../../api";
+import { importObligationsCsv, submitReviewDecision, uploadCircular, resetDemo, seedDemo } from "../../api";
 import { CIRCULAR } from "../../data/mockData";
 
 const PROCESSING_STEPS = [
@@ -293,6 +293,40 @@ export default function UploadCircular({ onComplete, onCsvImportComplete }) {
     );
   }
 
+  const handleSeedDemo = async () => {
+    setProcessing(true);
+    setFileName("Pre-populating demo compliance records...");
+    setStepIndex(0);
+    try {
+      await seedDemo();
+      alert("Successfully seeded full demo database with obligations, evidence logs, gap mappings, and RAG chat vectors!");
+      onComplete();
+    } catch (e) {
+      console.error(e);
+      alert("Failed to seed demo database: " + e.message);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleResetDemo = async () => {
+    if (!confirm("Are you sure you want to completely wipe all database obligations and start a fresh ingestion from scratch?")) {
+      return;
+    }
+    setProcessing(true);
+    setFileName("Wiping compliance tables & clearing vector caches...");
+    try {
+      await resetDemo();
+      alert("Database wiped successfully. You are now starting with a fresh, empty workspace!");
+      onComplete();
+    } catch (e) {
+      console.error(e);
+      alert("Failed to wipe database: " + e.message);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
   const downloadSampleCsv = () => {
     const headers = "requirement,frequency,evidence_type,deadline_rule,owner,due_date\n";
     const rows = [
@@ -324,22 +358,65 @@ export default function UploadCircular({ onComplete, onCsvImportComplete }) {
 
       {!processing && (
         <>
-          <div className="mt-8 rounded-2xl border border-violet-200 bg-violet-50/40 p-8 text-center">
-            <p className="font-mono text-xs font-medium tracking-wide text-violet-700">
-              SAMPLE CIRCULAR
-            </p>
-            <p className="mt-1.5 text-lg font-semibold text-neutral-900">
-              {CIRCULAR.name}
-            </p>
-            <p className="mt-1 text-sm text-neutral-500">
-              {CIRCULAR.pages} pages · {CIRCULAR.intermediary}
-            </p>
-            <button
-              onClick={useSample}
-              className="mt-6 rounded-full bg-emerald-300 px-8 py-3.5 text-base font-semibold text-emerald-950 transition-colors hover:bg-emerald-400"
-            >
-              Run the pipeline on this circular →
-            </button>
+          <div className="mt-8 rounded-3xl border border-neutral-200 bg-white p-8 text-center space-y-6">
+            <div>
+              <p className="font-mono text-xs font-bold tracking-widest text-violet-600 uppercase">
+                Demo Workspace Mode
+              </p>
+              <h3 className="mt-2 text-lg font-bold text-neutral-950">
+                Choose how you want to evaluate RegOps AI
+              </h3>
+              <p className="mt-1 text-xs text-neutral-500 max-w-md mx-auto">
+                Quickly evaluate with a fully loaded compliance dashboard, or start from scratch to test PDF ingestion and CSV comparisons.
+              </p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {/* Option A: With Obligations */}
+              <div className="rounded-2xl border border-violet-100 bg-violet-50/30 p-5 flex flex-col justify-between items-center text-center space-y-4">
+                <div>
+                  <span className="text-xl">🚀</span>
+                  <h4 className="font-bold text-sm text-neutral-800 mt-2">Instant Demo (With Obligations)</h4>
+                  <p className="text-[11px] text-neutral-500 mt-1">
+                    Pre-populates the database with obligations, evidence trails, gap metrics, and vector embeddings for the AI Copilot.
+                  </p>
+                </div>
+                <button
+                  onClick={handleSeedDemo}
+                  className="w-full rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-violet-700 hover:scale-[1.02] transition-all cursor-pointer shadow-md shadow-violet-200"
+                >
+                  Load Complete Demo Data
+                </button>
+              </div>
+
+              {/* Option B: No Obligations */}
+              <div className="rounded-2xl border border-neutral-200 bg-neutral-50/50 p-5 flex flex-col justify-between items-center text-center space-y-4">
+                <div>
+                  <span className="text-xl">🧹</span>
+                  <h4 className="font-bold text-sm text-neutral-800 mt-2">Fresh Start (No Obligations)</h4>
+                  <p className="text-[11px] text-neutral-500 mt-1">
+                    Completely resets all databases. Allows you to upload custom PDF circulars, review obligations, and import CSV files.
+                  </p>
+                </div>
+                <button
+                  onClick={handleResetDemo}
+                  className="w-full rounded-xl bg-neutral-200 border border-neutral-300 px-4 py-2.5 text-xs font-bold text-neutral-700 hover:bg-neutral-300 hover:scale-[1.02] transition-all cursor-pointer"
+                >
+                  Wipe & Reset Workspace
+                </button>
+              </div>
+            </div>
+
+            {/* Run Pipeline on Sample Link */}
+            <div className="border-t border-neutral-100 pt-4 flex flex-col items-center">
+              <span className="text-xs text-neutral-400">Want to test parsing a sample?</span>
+              <button
+                onClick={useSample}
+                className="mt-2 text-xs font-bold text-violet-700 hover:text-violet-900 underline cursor-pointer"
+              >
+                Ingest & Run Pipeline on {CIRCULAR.name} (2 pages) →
+              </button>
+            </div>
           </div>
 
           <div

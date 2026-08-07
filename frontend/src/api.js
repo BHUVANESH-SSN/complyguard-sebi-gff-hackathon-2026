@@ -193,3 +193,15 @@ export const queryCopilot = async (message) => {
     return response.json();
 };
 
+export const resetDemo = async () => {
+    const response = await fetch(`${API_URL}/demo/reset`, { method: 'POST' });
+    if (!response.ok) throw new Error('Failed to reset demo');
+    return response.json();
+};
+
+export const seedDemo = async () => {
+    const response = await fetch(`${API_URL}/demo/seed`, { method: 'POST' });
+    if (!response.ok) throw new Error('Failed to seed demo');
+    return response.json();
+};
+

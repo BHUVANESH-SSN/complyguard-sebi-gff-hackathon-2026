@@ -595,6 +595,32 @@ def create_evidence(payload: EvidenceIn, db: Session = Depends(get_db)):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Demo Control Routes
+# ─────────────────────────────────────────────────────────────────────────────
+
+@app.post("/demo/reset")
+def demo_reset_endpoint(db: Session = Depends(get_db)):
+    """Wipes all database records and resets state to IDLE."""
+    from app.services.demo_seeder import reset_demo
+    try:
+        reset_demo(db)
+        return {"status": "success", "message": "Database wiped successfully."}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/demo/seed")
+def demo_seed_endpoint(db: Session = Depends(get_db)):
+    """Seeds the database with mock circulars, obligations, gap results, and audit trails."""
+    from app.services.demo_seeder import seed_demo_full
+    try:
+        seed_demo_full(db)
+        return {"status": "success", "message": "Demo data seeded successfully."}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Audit Log
 # ─────────────────────────────────────────────────────────────────────────────
 
