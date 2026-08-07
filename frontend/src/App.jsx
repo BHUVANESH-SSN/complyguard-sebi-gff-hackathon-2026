@@ -10,9 +10,10 @@ import ObligationList from "./components/views/ObligationList";
 import ReviewWorkspace from "./components/views/ReviewWorkspace";
 import UploadCircular from "./components/views/UploadCircular";
 import ReadinessReport from "./components/views/ReadinessReport";
+import SebiCopilot from "./components/views/SebiCopilot";
 
 // Views that are always accessible regardless of data
-const BASE_VIEWS = ["landing", "upload", "review", "obligations", "report", "audit"];
+const BASE_VIEWS = ["landing", "upload", "review", "obligations", "report", "copilot", "audit"];
 // Full view list including gap dashboard
 const ALL_VIEWS = [...BASE_VIEWS, "dashboard"];
 
@@ -178,6 +179,10 @@ export default function App() {
             gapData={gapData}
             readiness={readiness}
           />
+        </div>
+        
+        <div className={`flex-1 ${view === "copilot" ? "block" : "hidden"}`}>
+          <SebiCopilot />
         </div>
         
         <div className={`flex-1 ${view === "audit" ? "block" : "hidden"}`}>

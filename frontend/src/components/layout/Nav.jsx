@@ -5,6 +5,7 @@ const STEPS = [
   { id: "obligations", label: "Obligations" },
   { id: "dashboard", label: "Gap Dashboard" },
   { id: "report", label: "SEBI Report" },
+  { id: "copilot", label: "SEBI Copilot" },
   { id: "audit", label: "Audit Trail" },
 ];
 

@@ -179,3 +179,17 @@ export const analyzeObligation = async (clauseText, obligationText) => {
     return response.json();
 };
 
+export const queryCopilot = async (message) => {
+    const response = await fetch(`${API_URL}/copilot/chat`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            message: message,
+        }),
+    });
+    if (!response.ok) throw new Error('Failed to query copilot');
+    return response.json();
+};
+

@@ -507,6 +507,20 @@ def analyze_obligation_endpoint(payload: SLMRequest):
         raise HTTPException(status_code=500, detail=f"SLM analysis failed: {exc}")
 
 
+class ChatRequest(BaseModel):
+    message: str
+
+
+@app.post("/copilot/chat")
+def copilot_chat_endpoint(payload: ChatRequest):
+    """Answers a user compliance query using vector database retrieval (RAG) and local SLM."""
+    from app.services.slm_analyzer import query_copilot
+    try:
+        return query_copilot(payload.message)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Copilot query failed: {exc}")
+
+
 
 @app.get("/company-obligations")
 def list_company_obligations(db: Session = Depends(get_db)):

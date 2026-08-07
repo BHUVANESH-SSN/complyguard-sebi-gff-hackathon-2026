@@ -293,14 +293,34 @@ export default function UploadCircular({ onComplete, onCsvImportComplete }) {
     );
   }
 
+  const downloadSampleCsv = () => {
+    const headers = "requirement,frequency,evidence_type,deadline_rule,owner,due_date\n";
+    const rows = [
+      '"Implement a dual-redundant backup power generator at all core operations centers.",Daily,"Generator logs & health reports",Immediate,Compliance_Officer,2026-08-15',
+      '"Establish a cybersecurity incident response desk and document all unauthorized access attempts.",Continuous,"Incident response logs & SIEM reports",Monthly,Security_Team,2026-09-01',
+      '"Concerted audits must be conducted quarterly for all system redundancy facilities.",Quarterly,"System redundancy audit signs",Quarterly,Internal_Auditor,2026-08-30'
+    ].join("\n");
+    const blob = new Blob([headers + rows], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", "sebi_company_obligations_sample.csv");
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   return (
-    <div className="flex-1">
-      <h2 className="text-2xl font-bold tracking-tight text-neutral-900">
-        Upload a circular
-      </h2>
-      <p className="mt-2 text-sm text-neutral-500">
-        This prototype is wired up end-to-end for one document only.
-      </p>
+    <div className="flex-1 space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold tracking-tight text-neutral-900">
+          Upload circular
+        </h2>
+        <p className="mt-2 text-sm text-neutral-500">
+          This prototype is wired up end-to-end for one document only.
+        </p>
+      </div>
 
       {!processing && (
         <>
@@ -356,15 +376,23 @@ export default function UploadCircular({ onComplete, onCsvImportComplete }) {
             <p className="mt-1 text-xs text-neutral-500 max-w-md">
               Upload a CSV file containing <code>requirement, frequency, evidence_type, deadline_rule, owner, due_date</code> columns to instantly import obligations.
             </p>
-            <label className="mt-4 cursor-pointer rounded-full bg-emerald-500 px-6 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-600">
-              Select Company CSV
-              <input type="file" accept=".csv" className="hidden" onChange={(e) => {
-                if (e.target.files?.[0]) {
-                  handleCsvUpload(e.target.files[0]);
-                }
-                e.target.value = "";
-              }} />
-            </label>
+            <div className="flex gap-4 justify-center mt-4">
+              <button
+                onClick={downloadSampleCsv}
+                className="cursor-pointer rounded-full bg-neutral-100 border border-neutral-300 text-neutral-800 px-6 py-2.5 text-xs font-semibold hover:bg-neutral-200 transition-colors"
+              >
+                📥 Download Sample CSV
+              </button>
+              <label className="cursor-pointer rounded-full bg-emerald-500 px-6 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-600">
+                Select Company CSV
+                <input type="file" accept=".csv" className="hidden" onChange={(e) => {
+                  if (e.target.files?.[0]) {
+                    handleCsvUpload(e.target.files[0]);
+                  }
+                  e.target.value = "";
+                }} />
+              </label>
+            </div>
           </div>
         </>
       )}

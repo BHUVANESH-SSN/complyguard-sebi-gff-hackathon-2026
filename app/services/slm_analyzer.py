@@ -217,3 +217,83 @@ def run_slm_analysis(clause_text: str, obligation_text: str) -> dict:
         "key_actions": steps[:3],
         "attribution": attribution
     }
+
+
+def query_copilot(query: str) -> dict:
+    """
+    RAG (Retrieval-Augmented Generation) engine: Embeds the user query,
+    retrieves matching chunks from Qdrant, and runs gemma2:2b via Ollama
+    to generate an answer complete with source citations.
+    """
+    from app.embeddings.embedder import embed_texts
+    from app.embeddings.qdrant_client import get_client, search as qdrant_search
+
+    # 1. Embed user query text
+    try:
+        query_vector = embed_texts([query])[0]
+    except Exception as e:
+        print(f"[COPILOT ERROR] Query embedding failed: {e}")
+        return {
+            "answer": "Failed to process query embeddings locally. Please ensure the embeddings model is loaded.",
+            "sources": []
+        }
+
+    # 2. Search Qdrant vector database
+    results = []
+    has_circulars = True
+    try:
+        client = get_client()
+        collections = [c.name for c in client.get_collections().collections]
+        if "circular_clauses" in collections:
+            results = qdrant_search(client, query_vector, limit=3)
+        else:
+            has_circulars = False
+    except Exception as e:
+        print(f"[COPILOT ERROR] Qdrant search failed: {e}")
+        has_circulars = False
+
+    # 3. Build text context and citations list
+    if not has_circulars or not results:
+        return {
+            "answer": "No SEBI circulars have been uploaded or processed yet. Please go to the 'Upload' tab, upload a circular PDF, and wait for analysis extraction to complete before querying the copilot.",
+            "sources": []
+        }
+
+    context_text = ""
+    sources = []
+    for idx, r in enumerate(results):
+        txt = r.get("text", "")
+        score = r.get("score", 0.0)
+        payload = r.get("payload", {})
+        circular_id = payload.get("circular_id", "SEBI Circular")
+        
+        context_text += f"Source [{idx+1}] ({circular_id}): {txt}\n\n"
+        sources.append({
+            "index": idx + 1,
+            "text": txt,
+            "score": float(score),
+            "circular_id": circular_id
+        })
+
+    if not context_text:
+        context_text = "No relevant SEBI circular context found in database."
+
+    # 4. Construct instruction-tuned prompt for Gemma 2
+    prompt = (
+        "You are 'RegOps Copilot', a helpful AI compliance assistant specializing in SEBI regulations.\n"
+        "Answer the user query based strictly on the provided Context. Be professional, direct, and refer to sources (e.g. Source [1]) if relevant. Keep it short (max 2-3 sentences).\n\n"
+        f"Context:\n{context_text}\n"
+        f"Query: {query}\n"
+        "Answer:"
+    )
+
+    # 5. Run inference
+    answer = analyze_text(prompt, max_length=250)
+    if not answer:
+        # Fallback T5 response or template message
+        answer = "I was unable to compile a model response. Please check if Ollama is running."
+
+    return {
+        "answer": answer,
+        "sources": sources
+    }
