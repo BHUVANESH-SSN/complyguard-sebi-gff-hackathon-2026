@@ -1,0 +1,219 @@
+"""
+slm_analyzer.py
+
+Small Language Model (SLM) analyzer and Explainable AI (XAI) service for RegOps AI.
+Uses google/flan-t5-small for local reasoning (rationale, complexity, checklist)
+and BAAI/bge-base-en-v1.5 embeddings for mathematical sentence attribution.
+"""
+import os
+import re
+import numpy as np
+import httpx
+from app.embeddings.embedder import get_model
+
+# Ollama settings
+OLLAMA_URL = "http://127.0.0.1:11434/api/generate"
+OLLAMA_MODEL = "gemma2:2b"
+
+# Lazy loaded SLM components
+_tokenizer = None
+_model = None
+_slm_loaded = False
+
+
+def query_ollama(prompt: str, max_length: int = 250) -> str | None:
+    try:
+        # Run a quick check with short timeout to query Ollama locally
+        response = httpx.post(
+            OLLAMA_URL,
+            json={
+                "model": OLLAMA_MODEL,
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "num_predict": max_length,
+                    "temperature": 0.3
+                }
+            },
+            timeout=10.0
+        )
+        if response.status_code == 200:
+            return response.json().get("response", "").strip()
+    except Exception as e:
+        # Silently fail and fall back to local HuggingFace or templates
+        pass
+    return None
+
+
+def load_slm():
+    global _tokenizer, _model, _slm_loaded
+    if _slm_loaded:
+        return True
+    try:
+        from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+        model_name = "google/flan-t5-small"
+        print(f"[SLM] Loading local small language model: {model_name}...")
+        _tokenizer = AutoTokenizer.from_pretrained(model_name)
+        _model = AutoModelForSeq2SeqLM.from_pretrained(model_name)
+        _slm_loaded = True
+        print("[SLM] Small Language Model loaded successfully.")
+        return True
+    except Exception as e:
+        print(f"[SLM WARNING] Could not load local SLM: {e}. Using intelligent templates fallback.")
+        return False
+
+
+def analyze_text(prompt: str, max_length: int = 150) -> str:
+    # Try Ollama (gemma2:2b) first
+    ollama_res = query_ollama(prompt, max_length)
+    if ollama_res:
+        print(f"[SLM] Generated response using Ollama ({OLLAMA_MODEL})")
+        return ollama_res
+
+    # Fallback to local Transformers (FLAN-T5-small)
+    if not load_slm():
+        return ""
+    try:
+        inputs = _tokenizer(prompt, return_tensors="pt")
+        outputs = _model.generate(**inputs, max_new_tokens=max_length, temperature=0.3)
+        return _tokenizer.decode(outputs[0], skip_special_tokens=True)
+    except Exception as e:
+        print(f"[SLM ERROR] Inference failed: {e}")
+        return ""
+
+
+def get_explainable_attribution(clause_text: str, obligation_text: str) -> dict:
+    """
+    Explainable AI (XAI): Splits the raw clause into individual sentences,
+    computes embedding-based similarity against the obligation, and identifies
+    the exact triggering sentence in the regulatory document.
+    """
+    # Split text into sentences
+    sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', clause_text) if s.strip()]
+    if not sentences:
+        return {
+            "trigger_sentence": clause_text,
+            "score": 1.0,
+            "sentence_index": 0,
+            "sentences": [{"text": clause_text, "score": 1.0}]
+        }
+
+    try:
+        # Embed sentences using loaded SentenceTransformer model
+        embedder = get_model()
+        clause_embeddings = embedder.encode(sentences)
+        ob_embedding = embedder.encode([obligation_text])[0]
+
+        # Calculate cosine similarities
+        dots = np.dot(clause_embeddings, ob_embedding)
+        norms = np.linalg.norm(clause_embeddings, axis=1) * np.linalg.norm(ob_embedding)
+        similarities = dots / (norms + 1e-9)
+
+        best_idx = int(np.argmax(similarities))
+        return {
+            "trigger_sentence": sentences[best_idx],
+            "score": float(similarities[best_idx]),
+            "sentence_index": best_idx,
+            "sentences": [
+                {"text": s, "score": max(0.0, float(sim))}
+                for s, sim in zip(sentences, similarities)
+            ]
+        }
+    except Exception as e:
+        print(f"[XAI ERROR] Attribution computation failed: {e}")
+        return {
+            "trigger_sentence": clause_text,
+            "score": 0.5,
+            "sentence_index": 0,
+            "sentences": [{"text": clause_text, "score": 0.5}]
+        }
+
+
+def run_slm_analysis(clause_text: str, obligation_text: str) -> dict:
+    """
+    Runs local SLM and semantic attribution on the given obligation and clause.
+    Guarantees response by falling back to rule-based template outcomes on error.
+    """
+    # 1. Run XAI Sentence Attribution
+    attribution = get_explainable_attribution(clause_text, obligation_text)
+
+    # Pre-checks for fallbacks
+    frequency = "one-time"
+    for freq in ["daily", "weekly", "monthly", "quarterly", "half-yearly", "annual"]:
+        if freq in obligation_text.lower():
+            frequency = freq
+            break
+
+    # Rationale Prompt
+    rationale_prompt = (
+        f"Answer the query based on context.\n"
+        f"Context: {clause_text}\n"
+        f"Obligation: {obligation_text}\n"
+        f"Query: Why is this obligation required for compliance? Summarize in one short sentence."
+    )
+    rationale = analyze_text(rationale_prompt, max_length=80)
+
+    # Complexity Prompt
+    complexity_prompt = (
+        f"Evaluate implementation difficulty for this obligation: {obligation_text}\n"
+        f"Output format: [Complexity level] because [brief explanation]\n"
+        f"Query: Give the rating as Low, Medium or High and why."
+    )
+    complexity_full = analyze_text(complexity_prompt, max_length=60)
+
+    # Checklist Prompt
+    checklist_prompt = (
+        f"Obligation: {obligation_text}\n"
+        f"Query: List 3 short, concrete operational actions required to fulfill this obligation. Formatted as: 1. Action, 2. Action, 3. Action."
+    )
+    checklist_text = analyze_text(checklist_prompt, max_length=120)
+
+    # Fallbacks if SLM isn't installed or failed
+    if not rationale:
+        rationale = f"This obligation ensures compliance with SEBI's mandate regarding: {obligation_text[:80]}..."
+    
+    complexity = "Medium"
+    complexity_explanation = complexity_full
+    if not complexity_full:
+        # Rule-based heuristic
+        if frequency in ["daily", "monthly"]:
+            complexity = "Medium"
+            complexity_explanation = "Medium because the frequency requires ongoing regular operational tracking and audit trails."
+        elif frequency in ["quarterly", "half-yearly", "annual"]:
+            complexity = "High"
+            complexity_explanation = "High because it involves complex reports, structural audit reports, and multi-department sign-offs."
+        else:
+            complexity = "Low"
+            complexity_explanation = "Low because it is a standard one-time policy implementation or appointment task."
+    else:
+        if "low" in complexity_full.lower():
+            complexity = "Low"
+        elif "high" in complexity_full.lower():
+            complexity = "High"
+
+    steps = []
+    if checklist_text:
+        # Split by number list patterns (e.g. 1. or 1) or 1-)
+        parts = [p.strip() for p in re.split(r'(?:\r?\n)?\d+[\.\)-]\s*', checklist_text) if p.strip()]
+        # If the first part ends with a colon or looks like an introduction, discard it
+        if parts:
+            first = parts[0].lower()
+            if parts[0].endswith(":") or "here are" in first or "checklist" in first or len(parts[0]) > 120:
+                parts = parts[1:]
+            steps = parts
+
+    if not steps or len(steps) < 2:
+        # Dynamic fallback checklist based on task details
+        steps = [
+            f"Establish standard operating procedures (SOP) for {frequency} fulfillment.",
+            f"Configure system-wide monitoring controls and collect required {frequency} evidence.",
+            f"Review files and submit evidence to the compliance officer for regulatory audit logging."
+        ]
+
+    return {
+        "rationale": rationale,
+        "complexity": complexity,
+        "complexity_explanation": complexity_explanation,
+        "key_actions": steps[:3],
+        "attribution": attribution
+    }
