@@ -57,13 +57,16 @@ def search(
     limit: int = 3,
     collection_name: str = DEFAULT_COLLECTION,
 ) -> list[dict]:
-    response = client.query_points(
-        collection_name=collection_name, query=query_vector, limit=limit
-    )
-    return [
-        {"text": p.payload.get("text"), "score": p.score, "payload": p.payload}
-        for p in response.points
-    ]
+    try:
+        response = client.query_points(
+            collection_name=collection_name, query=query_vector, limit=limit
+        )
+        return [
+            {"text": p.payload.get("text"), "score": p.score, "payload": p.payload}
+            for p in response.points
+        ]
+    except Exception:
+        return []
 
 
 def find_by_obligation_id(
@@ -72,13 +75,16 @@ def find_by_obligation_id(
     collection_name: str = DEFAULT_COLLECTION,
 ) -> dict | None:
     """Look up the source clause a mapped obligation was extracted from, for traceability."""
-    points, _ = client.scroll(
-        collection_name=collection_name,
-        scroll_filter=Filter(
-            must=[FieldCondition(key="obligation_id", match=MatchValue(value=obligation_id))]
-        ),
-        limit=1,
-    )
-    if not points:
+    try:
+        points, _ = client.scroll(
+            collection_name=collection_name,
+            scroll_filter=Filter(
+                must=[FieldCondition(key="obligation_id", match=MatchValue(value=obligation_id))]
+            ),
+            limit=1,
+        )
+        if not points:
+            return None
+        return points[0].payload
+    except Exception:
         return None
-    return points[0].payload

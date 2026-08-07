@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy.orm import Session
 from app.db.models import (
     Circular, Section, Clause, Obligation, Task, EvidenceLog, Evidence,
-    AuditTrail, CompanyObligation, WorkflowStateRecord, GapResult,
+    AuditTrail, CompanyObligation, WorkflowStateRecord,
     SOURCE_REGULATORY, SOURCE_COMPANY
 )
 from app.services.workflow_state import WorkflowState, set_state
@@ -21,7 +21,6 @@ def reset_demo(db: Session):
     db.query(Task).delete()
     db.query(AuditTrail).delete()
     db.query(CompanyObligation).delete()
-    db.query(GapResult).delete()
     db.query(Obligation).delete()
     db.query(Clause).delete()
     db.query(Section).delete()
@@ -46,8 +45,8 @@ def seed_demo_full(db: Session):
     # 1. Circular
     circular = Circular(
         id=DEMO_CIRCULAR_ID,
-        name=DEMO_CIRCULAR_NAME,
-        ingested_at=datetime.datetime.now()
+        title=DEMO_CIRCULAR_NAME,
+        issue_date=datetime.datetime.now()
     )
     db.add(circular)
     db.flush()
@@ -72,9 +71,9 @@ def seed_demo_full(db: Session):
     for idx, text in enumerate(clause_texts):
         cl = Clause(
             id=f"clause-{idx+1}",
-            section_id="sec-cybersecurity",
+            clause_number=f"{idx+1}.1",
             text=text,
-            page_number=1
+            section_id="sec-cybersecurity"
         )
         db.add(cl)
         clauses.append(cl)
@@ -158,7 +157,7 @@ def seed_demo_full(db: Session):
     db.add_all([ev1, ev2])
     db.flush()
 
-    # Evidence logs
+    # Evidence logs compatibility table
     elog1 = EvidenceLog(
         id="elog-1",
         task_id="task-power",
@@ -204,7 +203,7 @@ def seed_demo_full(db: Session):
         hash=a2_hash
     )
     
-    a3_action = {"action": "Gap check run", "compliance_score": 66}
+    a3_action = {"action": "Gap check run", "compliance_score": 66.7}
     a3_ts = datetime.datetime.now() - datetime.timedelta(days=1)
     a3_hash = compute_audit_hash(a2_hash, a3_action, a3_ts)
     audit3 = AuditTrail(
@@ -229,8 +228,7 @@ def seed_demo_full(db: Session):
         deadline_rule="Immediate",
         owner="infrastructure_ops",
         due_date=datetime.datetime.now() + datetime.timedelta(days=30),
-        status="active",
-        source_type=SOURCE_COMPANY
+        status="met"
     )
     co2 = CompanyObligation(
         id="co-2",
@@ -240,8 +238,7 @@ def seed_demo_full(db: Session):
         deadline_rule="Monthly",
         owner="security_team",
         due_date=datetime.datetime.now() + datetime.timedelta(days=15),
-        status="active",
-        source_type=SOURCE_COMPANY
+        status="met"
     )
     co3 = CompanyObligation(
         id="co-3",
@@ -251,33 +248,12 @@ def seed_demo_full(db: Session):
         deadline_rule="Quarterly",
         owner="internal_auditor",
         due_date=datetime.datetime.now() - datetime.timedelta(days=10),
-        status="active",
-        source_type=SOURCE_COMPANY
+        status="open"
     )
     db.add_all([co1, co2, co3])
     db.flush()
 
-    # 9. Gap Results
-    gap_res = GapResult(
-        id=DEMO_CIRCULAR_ID,
-        regulatory_count=3,
-        company_count=3,
-        compliance_score=66,
-        missing=[],
-        extra=[],
-        met=[
-            {"regulatory_id": "ob-power", "company_id": "co-1", "similarity": 1.0},
-            {"regulatory_id": "ob-cyber", "company_id": "co-2", "similarity": 1.0}
-        ],
-        overdue=[
-            {"regulatory_id": "ob-audit", "company_id": "co-3", "similarity": 0.82}
-        ],
-        calculated_at=datetime.datetime.now()
-    )
-    db.add(gap_res)
-    db.flush()
-
-    # 10. Seed Qdrant collection for RAG Copilot Chat
+    # 9. Seed Qdrant collection for RAG Copilot Chat
     try:
         client = get_client()
         ensure_collection(client, "circular_clauses", vector_size=768)
