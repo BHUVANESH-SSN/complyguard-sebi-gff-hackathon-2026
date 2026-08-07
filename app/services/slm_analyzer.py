@@ -45,6 +45,65 @@ def query_ollama(prompt: str, max_length: int = 250) -> str | None:
     return None
 
 
+def query_api_llm(prompt: str, max_length: int = 250) -> str | None:
+    """Queries Cloud-based APIs (Gemini or Groq) if api keys are present in env."""
+    import os
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+
+    # 1. Try Gemini API first (Google's lightning fast gemini-1.5-flash model)
+    if gemini_key and gemini_key != "mock_key":
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={gemini_key}"
+            headers = {"Content-Type": "application/json"}
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "maxOutputTokens": max_length,
+                    "temperature": 0.3
+                }
+            }
+            response = httpx.post(url, headers=headers, json=payload, timeout=15.0)
+            if response.status_code == 200:
+                data = response.json()
+                candidates = data.get("candidates", [])
+                if candidates:
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    if parts:
+                        text = parts[0].get("text", "").strip()
+                        if text:
+                            return text
+        except Exception as e:
+            print(f"[API LLM WARNING] Gemini API call failed: {e}")
+
+    # 2. Try Groq API as backup
+    if groq_key and groq_key != "mock_key":
+        try:
+            url = "https://api.groq.com/openai/v1/chat/completions"
+            headers = {
+                "Authorization": f"Bearer {groq_key}",
+                "Content-Type": "application/json"
+            }
+            payload = {
+                "model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": max_length,
+                "temperature": 0.3
+            }
+            response = httpx.post(url, headers=headers, json=payload, timeout=15.0)
+            if response.status_code == 200:
+                data = response.json()
+                choices = data.get("choices", [])
+                if choices:
+                    text = choices[0].get("message", {}).get("content", "").strip()
+                    if text:
+                        return text
+        except Exception as e:
+            print(f"[API LLM WARNING] Groq API call failed: {e}")
+
+    return None
+
+
 def load_slm():
     global _tokenizer, _model, _slm_loaded
     if _slm_loaded:
@@ -64,13 +123,19 @@ def load_slm():
 
 
 def analyze_text(prompt: str, max_length: int = 150) -> str:
-    # Try Ollama (gemma2:2b) first
+    # 1. Try Cloud-based LLM API (Gemini / Groq)
+    api_res = query_api_llm(prompt, max_length)
+    if api_res:
+        print("[SLM] Generated response using Cloud API LLM")
+        return api_res
+
+    # 2. Try Ollama (gemma2:2b)
     ollama_res = query_ollama(prompt, max_length)
     if ollama_res:
         print(f"[SLM] Generated response using Ollama ({OLLAMA_MODEL})")
         return ollama_res
 
-    # Fallback to local Transformers (FLAN-T5-small)
+    # 3. Fallback to local Transformers (FLAN-T5-small)
     if not load_slm():
         return ""
     try:
