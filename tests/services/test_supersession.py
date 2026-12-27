@@ -37,3 +37,32 @@ def test_does_not_touch_already_inactive_obligations():
 
     assert result == []
     assert db.query(Obligation).filter(Obligation.id == "obl-3").one().status == "superseded"
+
+
+def test_never_supersedes_company_obligations_or_other_circulars():
+    db = _make_session()
+    db.add(Obligation(
+        id="obl-reg-c1", clause_id="c1", requirement="Reg C1",
+        frequency="annual", evidence_type="policy", deadline_rule="annual",
+        status="active", source_type="regulatory", origin_circular_id="circ-1",
+    ))
+    db.add(Obligation(
+        id="obl-reg-c2", clause_id="c2", requirement="Reg C2",
+        frequency="annual", evidence_type="policy", deadline_rule="annual",
+        status="active", source_type="regulatory", origin_circular_id="circ-2",
+    ))
+    db.add(Obligation(
+        id="obl-company", clause_id="csv-1", requirement="Internal policy",
+        frequency="annual", evidence_type="policy", deadline_rule="annual",
+        status="active", source_type="company", origin_circular_id=None,
+    ))
+    db.commit()
+
+    result = mark_superseded_obligations(
+        db, "circ-3", matched_obligation_ids=set(), target_circular_id="circ-1"
+    )
+
+    assert result == ["obl-reg-c1"]
+    assert db.query(Obligation).filter(Obligation.id == "obl-reg-c1").one().status == "superseded"
+    assert db.query(Obligation).filter(Obligation.id == "obl-reg-c2").one().status == "active"
+    assert db.query(Obligation).filter(Obligation.id == "obl-company").one().status == "active"

@@ -251,10 +251,12 @@ export default function ReviewWorkspace() {
                         className="w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm text-neutral-900 outline-none focus:border-violet-500 bg-white"
                       >
                         <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
                         <option value="monthly">Monthly</option>
                         <option value="quarterly">Quarterly</option>
                         <option value="half-yearly">Half-Yearly</option>
                         <option value="annual">Annual</option>
+                        <option value="continuous">Continuous</option>
                         <option value="one-time">One-Time</option>
                       </select>
                     </div>

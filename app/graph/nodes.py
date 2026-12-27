@@ -1,5 +1,6 @@
 """LangGraph pipeline nodes for the RegOps AI compliance-obligation pipeline."""
 import hashlib
+import html
 import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -35,7 +36,10 @@ def parse_json_robust(content: str) -> dict:
             raise ValueError(f"Failed to decode LLM JSON: {raw_json}. Error: {str(e)}")
 
 from app.db.database import SessionLocal
-from app.db.models import AuditTrail, EvidenceLog, Obligation, Task, Circular, Section, Clause, Evidence, Deadline, ApplicableEntity, ReviewQueue
+from app.db.models import (
+    AuditTrail, EvidenceLog, Obligation, Task, Circular, Section, Clause,
+    Evidence, Deadline, ApplicableEntity, ReviewQueue, SOURCE_REGULATORY,
+)
 from app.embeddings.embedder import embed_texts
 from app.embeddings.qdrant_client import ensure_collection, get_client, search, upsert_chunks
 from app.services.metrics import metrics_collector
@@ -43,9 +47,23 @@ from app.services.metrics import metrics_collector
 from .state import ComplianceState
 
 FREQUENCY_DAYS = {
+    "daily": 1,
+    "weekly": 7,
     "monthly": 30,
     "quarterly": 90,
+    "half-yearly": 180,
     "annual": 365,
+}
+
+ALLOWED_FREQUENCIES = {
+    "one-time",
+    "daily",
+    "weekly",
+    "monthly",
+    "quarterly",
+    "half-yearly",
+    "annual",
+    "continuous",
 }
 
 
@@ -165,9 +183,8 @@ class ExtractedObligation(BaseModel):
     @field_validator("frequency")
     @classmethod
     def validate_frequency(cls, v: str) -> str:
-        freqs = {"one-time", "monthly", "quarterly", "annual"}
-        if v.lower().strip() not in freqs:
-            raise ValueError(f"Invalid frequency: {v}. Must be one of {freqs}")
+        if v.lower().strip() not in ALLOWED_FREQUENCIES:
+            raise ValueError(f"Invalid frequency: {v}. Must be one of {sorted(ALLOWED_FREQUENCIES)}")
         return v.lower().strip()
         
     @field_validator("deadline_rule")
@@ -176,7 +193,7 @@ class ExtractedObligation(BaseModel):
         if not v:
             return None
         v_clean = v.lower().strip()
-        if v_clean in {"one-time", "monthly", "quarterly", "annual"}:
+        if v_clean in ALLOWED_FREQUENCIES or v_clean == "immediate":
             return v_clean
         try:
             date.fromisoformat(v_clean)
@@ -393,39 +410,37 @@ def mapper_node(state: ComplianceState) -> dict:
     obligation_data = state["extracted_obligation"]
     db = SessionLocal()
     try:
-        obligation = None
-        if state.get("diff_status") == "amended" and state.get("similarity_match"):
-            obligation_id = state["similarity_match"]["payload"].get("obligation_id")
-            if obligation_id:
-                obligation = (
-                    db.query(Obligation).filter(Obligation.id == obligation_id).one_or_none()
-                )
+        diff_status = state.get("diff_status")
+        matched_id = None
+        if state.get("similarity_match"):
+            matched_id = (state["similarity_match"].get("payload") or {}).get("obligation_id")
 
-        if obligation is None:
-            obligation = Obligation(id=str(uuid.uuid4()), clause_id=state["clause_id"])
-            db.add(obligation)
-
+        # V3 immutable lineage: create a new version row on amend/supersede
+        # and mark the prior version superseded so history stays acyclic.
+        obligation = Obligation(
+            id=str(uuid.uuid4()),
+            clause_id=state["clause_id"],
+            status="active",
+            source_type=SOURCE_REGULATORY,
+        )
         obligation.requirement = obligation_data["requirement"]
         obligation.frequency = obligation_data["frequency"]
         obligation.evidence_type = obligation_data["evidence_type"]
         obligation.deadline_rule = obligation_data["deadline_rule"]
-        
-        # Lineage attributes
         obligation.origin_circular_id = state["circular_id"]
         obligation.clause_uuid = state.get("clause_uuid")
-        
-        diff_status = state.get("diff_status")
-        matched_id = None
-        if state.get("similarity_match"):
-            matched_id = state["similarity_match"]["payload"].get("obligation_id")
-            
-        if diff_status == "amended" and matched_id:
-            obligation.previous_obligation_id = matched_id
-            obligation.amended_obligation_id = matched_id
-        elif diff_status == "superseded" and matched_id:
-            obligation.previous_obligation_id = matched_id
-            obligation.superseded_obligation_id = matched_id
 
+        if matched_id and diff_status in ("amended", "superseded"):
+            prior = db.query(Obligation).filter(Obligation.id == matched_id).one_or_none()
+            if prior is not None:
+                prior.status = "superseded"
+            obligation.previous_obligation_id = matched_id
+            if diff_status == "amended":
+                obligation.amended_obligation_id = matched_id
+            else:
+                obligation.superseded_obligation_id = matched_id
+
+        db.add(obligation)
         db.flush()
 
         due_date_value = resolve_due_date(obligation_data.get("deadline_rule"), date.today())
@@ -556,26 +571,29 @@ import difflib
 
 
 def generate_text_diff(old_text: str, new_text: str) -> str:
+    """Return word-level HTML diff with all PDF text safely HTML-escaped (prevents XSS)."""
     if not old_text:
-        return new_text
-    
+        return html.escape(new_text or "")
+
     old_words = old_text.split()
-    new_words = new_text.split()
-    
+    new_words = (new_text or "").split()
+
     matcher = difflib.SequenceMatcher(None, old_words, new_words)
     diff_html = []
-    
+
     for opcode, a_start, a_end, b_start, b_end in matcher.get_opcodes():
-        if opcode == 'equal':
-            diff_html.append(" ".join(old_words[a_start:a_end]))
-        elif opcode == 'replace':
-            diff_html.append(f"<del class='bg-red-100 text-red-700 line-through px-1 rounded'>{' '.join(old_words[a_start:a_end])}</del>")
-            diff_html.append(f"<ins class='bg-green-100 text-green-700 font-semibold px-1 rounded'>{' '.join(new_words[b_start:b_end])}</ins>")
-        elif opcode == 'delete':
-            diff_html.append(f"<del class='bg-red-100 text-red-700 line-through px-1 rounded'>{' '.join(old_words[a_start:a_end])}</del>")
-        elif opcode == 'insert':
-            diff_html.append(f"<ins class='bg-green-100 text-green-700 font-semibold px-1 rounded'>{' '.join(new_words[b_start:b_end])}</ins>")
-            
+        old_seg = html.escape(" ".join(old_words[a_start:a_end]))
+        new_seg = html.escape(" ".join(new_words[b_start:b_end]))
+        if opcode == "equal":
+            diff_html.append(old_seg)
+        elif opcode == "replace":
+            diff_html.append(f"<del class='bg-red-100 text-red-700 line-through px-1 rounded'>{old_seg}</del>")
+            diff_html.append(f"<ins class='bg-green-100 text-green-700 font-semibold px-1 rounded'>{new_seg}</ins>")
+        elif opcode == "delete":
+            diff_html.append(f"<del class='bg-red-100 text-red-700 line-through px-1 rounded'>{old_seg}</del>")
+        elif opcode == "insert":
+            diff_html.append(f"<ins class='bg-green-100 text-green-700 font-semibold px-1 rounded'>{new_seg}</ins>")
+
     return " ".join(diff_html)
 
 

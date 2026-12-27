@@ -84,3 +84,32 @@ def test_get_gaps_returns_only_pending_and_overdue_tasks():
     gaps = get_gaps(db)
 
     assert {t.id for t in gaps} == {"task-3"}
+
+
+def test_run_gap_analysis_detects_frequency_mismatch_and_persists_gap_results():
+    from app.db.models import CompanyObligation, GapResult, SOURCE_REGULATORY
+    from app.services.gap_engine import run_gap_analysis
+
+    db = _make_session()
+    db.add(Obligation(
+        id="reg-1", clause_id="c1",
+        requirement="Conduct system redundancy audits to verify switchover capabilities.",
+        frequency="quarterly", evidence_type="Audit report",
+        deadline_rule="quarterly", status="active", source_type=SOURCE_REGULATORY,
+    ))
+    db.add(CompanyObligation(
+        id="co-1",
+        requirement="Conduct system redundancy audits to verify switchover capabilities.",
+        frequency="half-yearly", evidence_type="Audit report",
+        deadline_rule="half-yearly", status="open", due_date=datetime(2099, 1, 1),
+    ))
+    db.commit()
+
+    report = run_gap_analysis(db, use_embeddings=False)
+
+    assert len(report["modified"]) == 1
+    assert report["modified"][0]["regulatory_id"] == "reg-1"
+    assert any(m["field"] == "frequency" for m in report["modified"][0]["mismatches"])
+    assert len(report["met"]) == 0
+    assert report["compliance_score"] == 0.0
+    assert db.query(GapResult).filter(GapResult.gap_type == "modified").count() == 1

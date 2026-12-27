@@ -45,14 +45,15 @@ def query_ollama(prompt: str, max_length: int = 250) -> str | None:
     return None
 
 
-def query_api_llm(prompt: str, max_length: int = 250) -> str | None:
-    """Queries Cloud-based APIs (Gemini or Groq) if api keys are present in env."""
-    import os
+def query_api_llm(prompt: str, max_length: int = 250) -> tuple[str, str] | None:
+    """Queries Cloud-based APIs (Gemini or Groq) unless LOCAL_ONLY=true is set."""
+    if os.environ.get("LOCAL_ONLY", "false").strip().lower() == "true":
+        return None
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
 
-    # 1. Try Gemini API first (Google's lightning fast gemini-1.5-flash model)
-    if gemini_key and gemini_key != "mock_key":
+    # 1. Try Gemini API first (Google's gemini-1.5-flash model)
+    if gemini_key and gemini_key not in ("mock_key", "your_gemini_api_key_here"):
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={gemini_key}"
             headers = {"Content-Type": "application/json"}
@@ -72,20 +73,21 @@ def query_api_llm(prompt: str, max_length: int = 250) -> str | None:
                     if parts:
                         text = parts[0].get("text", "").strip()
                         if text:
-                            return text
+                            return text, "cloud:gemini-1.5-flash"
         except Exception as e:
             print(f"[API LLM WARNING] Gemini API call failed: {e}")
 
     # 2. Try Groq API as backup
-    if groq_key and groq_key != "mock_key":
+    if groq_key and groq_key not in ("mock_key", "your_groq_api_key_here"):
         try:
+            groq_model = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
             url = "https://api.groq.com/openai/v1/chat/completions"
             headers = {
                 "Authorization": f"Bearer {groq_key}",
                 "Content-Type": "application/json"
             }
             payload = {
-                "model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                "model": groq_model,
                 "messages": [{"role": "user", "content": prompt}],
                 "max_tokens": max_length,
                 "temperature": 0.3
@@ -97,7 +99,7 @@ def query_api_llm(prompt: str, max_length: int = 250) -> str | None:
                 if choices:
                     text = choices[0].get("message", {}).get("content", "").strip()
                     if text:
-                        return text
+                        return text, f"cloud:groq:{groq_model}"
         except Exception as e:
             print(f"[API LLM WARNING] Groq API call failed: {e}")
 
@@ -122,29 +124,37 @@ def load_slm():
         return False
 
 
-def analyze_text(prompt: str, max_length: int = 150) -> str:
-    # 1. Try Cloud-based LLM API (Gemini / Groq)
+def analyze_text_with_provider(prompt: str, max_length: int = 150) -> tuple[str, str]:
+    """Run generation and return (text, provider_label) for transparent data-residency reporting."""
+    # 1. Try Cloud-based LLM API (Gemini / Groq) unless LOCAL_ONLY=true
     api_res = query_api_llm(prompt, max_length)
     if api_res:
-        print("[SLM] Generated response using Cloud API LLM")
-        return api_res
+        text, provider = api_res
+        print(f"[SLM] Generated response using {provider}")
+        return text, provider
 
-    # 2. Try Ollama (gemma2:2b)
+    # 2. Try Ollama (local)
     ollama_res = query_ollama(prompt, max_length)
     if ollama_res:
-        print(f"[SLM] Generated response using Ollama ({OLLAMA_MODEL})")
-        return ollama_res
+        provider = f"local:ollama:{OLLAMA_MODEL}"
+        print(f"[SLM] Generated response using {provider}")
+        return ollama_res, provider
 
     # 3. Fallback to local Transformers (FLAN-T5-small)
     if not load_slm():
-        return ""
+        return "", "heuristic-fallback"
     try:
         inputs = _tokenizer(prompt, return_tensors="pt")
         outputs = _model.generate(**inputs, max_new_tokens=max_length, temperature=0.3)
-        return _tokenizer.decode(outputs[0], skip_special_tokens=True)
+        return _tokenizer.decode(outputs[0], skip_special_tokens=True), "local:flan-t5-small"
     except Exception as e:
         print(f"[SLM ERROR] Inference failed: {e}")
-        return ""
+        return "", "heuristic-fallback"
+
+
+def analyze_text(prompt: str, max_length: int = 150) -> str:
+    text, _ = analyze_text_with_provider(prompt, max_length)
+    return text
 
 
 def get_explainable_attribution(clause_text: str, obligation_text: str) -> dict:
@@ -216,7 +226,7 @@ def run_slm_analysis(clause_text: str, obligation_text: str) -> dict:
         f"Obligation: {obligation_text}\n"
         f"Query: Why is this obligation required for compliance? Summarize in one short sentence."
     )
-    rationale = analyze_text(rationale_prompt, max_length=80)
+    rationale, provider = analyze_text_with_provider(rationale_prompt, max_length=80)
 
     # Complexity Prompt
     complexity_prompt = (
@@ -224,14 +234,14 @@ def run_slm_analysis(clause_text: str, obligation_text: str) -> dict:
         f"Output format: [Complexity level] because [brief explanation]\n"
         f"Query: Give the rating as Low, Medium or High and why."
     )
-    complexity_full = analyze_text(complexity_prompt, max_length=60)
+    complexity_full, _ = analyze_text_with_provider(complexity_prompt, max_length=60)
 
     # Checklist Prompt
     checklist_prompt = (
         f"Obligation: {obligation_text}\n"
         f"Query: List 3 short, concrete operational actions required to fulfill this obligation. Formatted as: 1. Action, 2. Action, 3. Action."
     )
-    checklist_text = analyze_text(checklist_prompt, max_length=120)
+    checklist_text, _ = analyze_text_with_provider(checklist_prompt, max_length=120)
 
     # Fallbacks if SLM isn't installed or failed
     if not rationale:
@@ -280,7 +290,8 @@ def run_slm_analysis(clause_text: str, obligation_text: str) -> dict:
         "complexity": complexity,
         "complexity_explanation": complexity_explanation,
         "key_actions": steps[:3],
-        "attribution": attribution
+        "attribution": attribution,
+        "provider": provider,
     }
 
 
@@ -352,13 +363,14 @@ def query_copilot(query: str) -> dict:
         "Answer:"
     )
 
-    # 5. Run inference
-    answer = analyze_text(prompt, max_length=250)
+    # 5. Run inference with transparent provider metadata
+    answer, provider = analyze_text_with_provider(prompt, max_length=250)
     if not answer:
-        # Fallback T5 response or template message
-        answer = "I was unable to compile a model response. Please check if Ollama is running."
+        answer = "I was unable to compile a model response. Configure GEMINI_API_KEY/GROQ_API_KEY or start Ollama locally."
 
     return {
         "answer": answer,
-        "sources": sources
+        "sources": sources,
+        "provider": provider,
+        "local_only": os.environ.get("LOCAL_ONLY", "false").strip().lower() == "true",
     }

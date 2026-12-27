@@ -5,18 +5,20 @@ Central pipeline metrics collector for RegOps AI.
 Tracks latencies, error counts, retries, and confidence score distributions.
 """
 
-import time
+import collections
 import threading
-from typing import Dict, List, Any
+from typing import Dict, Deque, Any
+
+MAX_LATENCY_SAMPLES = 1000
 
 
 class PipelineMetrics:
     def __init__(self):
         self._lock = threading.Lock()
-        self.processing_times: List[float] = []
-        self.llm_latencies: List[float] = []
-        self.embedding_latencies: List[float] = []
-        self.vector_search_latencies: List[float] = []
+        self.processing_times: Deque[float] = collections.deque(maxlen=MAX_LATENCY_SAMPLES)
+        self.llm_latencies: Deque[float] = collections.deque(maxlen=MAX_LATENCY_SAMPLES)
+        self.embedding_latencies: Deque[float] = collections.deque(maxlen=MAX_LATENCY_SAMPLES)
+        self.vector_search_latencies: Deque[float] = collections.deque(maxlen=MAX_LATENCY_SAMPLES)
         self.validation_failures: int = 0
         self.retry_count: int = 0
 
@@ -62,7 +64,7 @@ class PipelineMetrics:
 
     def get_metrics_summary(self) -> Dict[str, Any]:
         with self._lock:
-            def avg(lst: List[float]) -> float:
+            def avg(lst) -> float:
                 return round(sum(lst) / len(lst), 4) if lst else 0.0
 
             return {
@@ -77,10 +79,10 @@ class PipelineMetrics:
                     "avg_embedding_latency": avg(self.embedding_latencies),
                     "avg_vector_search_latency": avg(self.vector_search_latencies),
                     "raw": {
-                        "processing_times": self.processing_times[-50:],  # keep last 50
-                        "llm_latencies": self.llm_latencies[-50:],
-                        "embedding_latencies": self.embedding_latencies[-50:],
-                        "vector_search_latencies": self.vector_search_latencies[-50:],
+                        "processing_times": list(self.processing_times)[-50:],
+                        "llm_latencies": list(self.llm_latencies)[-50:],
+                        "embedding_latencies": list(self.embedding_latencies)[-50:],
+                        "vector_search_latencies": list(self.vector_search_latencies)[-50:],
                     }
                 },
                 "confidence_distribution": self.confidence_distribution
@@ -88,7 +90,7 @@ class PipelineMetrics:
 
     def get_prometheus_format(self) -> str:
         with self._lock:
-            def avg(lst: List[float]) -> float:
+            def avg(lst) -> float:
                 return sum(lst) / len(lst) if lst else 0.0
 
             lines = [

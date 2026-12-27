@@ -27,7 +27,7 @@ export default function Nav({ view, setView, unlocked }) {
         <div className="flex items-center gap-4 font-mono text-xs text-neutral-400">
           <span className="hidden sm:inline font-semibold">SEBI x RegOps Copilot</span>
           <span className="rounded-full bg-violet-100/50 border border-violet-200/50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-violet-700">
-            PROTOTYPE v2.0
+            V3.0
           </span>
         </div>
       </div>

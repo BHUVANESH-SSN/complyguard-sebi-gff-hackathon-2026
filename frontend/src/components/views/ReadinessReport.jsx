@@ -1,6 +1,4 @@
-import { useState } from "react";
-
-export default function ReadinessReport({ obligations = [], evidence = [], gapData = null, readiness = {} }) {
+export default function ReadinessReport({ obligations = [], evidence = [], gapData = null }) {
   const currentDate = new Date().toLocaleDateString("en-IN", {
     day: "numeric",
     month: "long",
@@ -28,7 +26,6 @@ export default function ReadinessReport({ obligations = [], evidence = [], gapDa
   };
 
   const metObligations = obligations.filter(o => isMet(o));
-  const openObligations = obligations.filter(o => !isMet(o));
   const complianceScore = obligations.length > 0 
     ? Math.round((metObligations.length / obligations.length) * 100) 
     : 0;

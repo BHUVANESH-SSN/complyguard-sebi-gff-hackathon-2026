@@ -82,31 +82,41 @@ export default function GapDashboard({ gapData, readiness = {}, onSelectObligati
     regulatory_count = 0,
     company_count = 0,
     missing = [],
+    modified = [],
     extra = [],
     met = [],
+    pending = [],
     overdue = [],
+    matching_method = "lexical_sequence_matcher",
     compliance_score = 0,
   } = gapData;
 
   const TABS = [
     { id: "missing",  label: "Missing",  count: missing.length,  color: "rose" },
-    { id: "met",      label: "Covered",  count: met.length,      color: "emerald" },
+    { id: "modified", label: "Modified", count: modified.length, color: "purple" },
     { id: "overdue",  label: "Overdue",  count: overdue.length,  color: "amber" },
+    { id: "pending",  label: "Pending",  count: pending.length,  color: "slate" },
+    { id: "met",      label: "Met",      count: met.length,      color: "emerald" },
     { id: "extra",    label: "Extra",    count: extra.length,    color: "blue" },
   ];
 
-  const tabData = { missing, met, overdue, extra };
+  const tabData = { missing, modified, overdue, pending, met, extra };
 
   return (
     <div className="flex-1 space-y-8">
       {/* Header */}
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight text-neutral-900">
-          Compliance Gap Dashboard
-        </h2>
-        <p className="mt-1 text-sm text-neutral-500">
-          Regulatory vs Company obligation comparison · {regulatory_count} regulatory · {company_count} company
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-neutral-900">
+            Compliance Gap Dashboard
+          </h2>
+          <p className="mt-1 text-sm text-neutral-500">
+            Regulatory vs Company obligation comparison · {regulatory_count} regulatory · {company_count} company
+          </p>
+        </div>
+        <span className="rounded-full border border-violet-200 bg-violet-50 px-3 py-1 font-mono text-[10px] font-semibold text-violet-700">
+          Matcher: {matching_method === "semantic_embeddings" ? "Semantic Embeddings (BGE)" : "Lexical Fallback"}
+        </span>
       </div>
 
       {/* KPI Cards */}
@@ -122,7 +132,7 @@ export default function GapDashboard({ gapData, readiness = {}, onSelectObligati
               <div className="h-1.5 rounded-full bg-violet-600" style={{ width: `${compliance_score}%` }} />
             </div>
             <p className="mt-2 text-xs text-neutral-400 font-medium">
-              {met.length} of {regulatory_count} regulatory obligations covered
+              {met.length} met · {pending.length} pending · {modified.length} modified
             </p>
           </div>
         </div>
@@ -197,10 +207,12 @@ export default function GapDashboard({ gapData, readiness = {}, onSelectObligati
 
 function GapItem({ item, type, onClick }) {
   const colorMap = {
-    missing:  { border: "border-rose-100",   bg: "bg-rose-50/20",   badge: "bg-rose-100 text-rose-700",    label: "MISSING" },
-    met:      { border: "border-emerald-100", bg: "bg-emerald-50/10", badge: "bg-emerald-100 text-emerald-700", label: "COVERED" },
-    overdue:  { border: "border-amber-100",   bg: "bg-amber-50/20",   badge: "bg-amber-100 text-amber-700",   label: "OVERDUE" },
-    extra:    { border: "border-blue-100",    bg: "bg-blue-50/10",    badge: "bg-blue-100 text-blue-700",     label: "EXTRA" },
+    missing:  { border: "border-rose-100",    bg: "bg-rose-50/20",    badge: "bg-rose-100 text-rose-700",       label: "MISSING" },
+    modified: { border: "border-violet-200",  bg: "bg-violet-50/20",  badge: "bg-violet-100 text-violet-700",   label: "MODIFIED" },
+    met:      { border: "border-emerald-100", bg: "bg-emerald-50/10", badge: "bg-emerald-100 text-emerald-700", label: "MET" },
+    pending:  { border: "border-neutral-200", bg: "bg-neutral-50/40", badge: "bg-neutral-200 text-neutral-700", label: "PENDING" },
+    overdue:  { border: "border-amber-100",   bg: "bg-amber-50/20",   badge: "bg-amber-100 text-amber-700",     label: "OVERDUE" },
+    extra:    { border: "border-blue-100",    bg: "bg-blue-50/10",    badge: "bg-blue-100 text-blue-700",       label: "EXTRA" },
   };
   const c = colorMap[type] || colorMap.met;
 
@@ -218,6 +230,18 @@ function GapItem({ item, type, onClick }) {
             <p className="mt-1 text-xs text-neutral-400 line-clamp-1 italic">
               Company: {item.company_requirement}
             </p>
+          )}
+          {item.mismatches && item.mismatches.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {item.mismatches.map((m, i) => (
+                <span
+                  key={i}
+                  className="rounded-md bg-violet-100/70 px-2 py-0.5 font-mono text-[10px] text-violet-800"
+                >
+                  {m.field}: {m.regulatory} → {m.company}
+                </span>
+              ))}
+            </div>
           )}
           {item.due_date && (
             <p className="mt-1 font-mono text-[10px] text-neutral-500">

@@ -153,7 +153,7 @@ export default function ObligationList({ obligations, evidence, onAttachEvidence
                             <span>🤖</span> Local SLM Audit & Explainable AI
                           </h4>
                           <span className="text-[10px] text-neutral-400 font-mono">
-                            Model: google/flan-t5-small
+                            Provider: {slmData[ob.id].provider || "configured-model"}
                           </span>
                         </div>
 

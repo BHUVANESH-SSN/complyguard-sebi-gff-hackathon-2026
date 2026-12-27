@@ -22,6 +22,8 @@ def run_migrations():
 
     print("[MIGRATION v3] Running workflow separation migrations...")
 
+    ts_type = "DATETIME" if is_sqlite else "TIMESTAMP"
+
     with engine.begin() as conn:
         # ── 1. Add source_type to obligations ──────────────────────────────
         if is_sqlite:
@@ -50,7 +52,7 @@ def run_migrations():
 
         # ── 2. Create company_obligations table ────────────────────────────
         try:
-            conn.execute(text("""
+            conn.execute(text(f"""
                 CREATE TABLE IF NOT EXISTS company_obligations (
                     id VARCHAR PRIMARY KEY,
                     requirement TEXT,
@@ -59,9 +61,9 @@ def run_migrations():
                     deadline_rule VARCHAR,
                     intermediary VARCHAR DEFAULT 'stockbroker',
                     owner VARCHAR DEFAULT 'compliance',
-                    due_date DATETIME,
+                    due_date {ts_type},
                     status VARCHAR DEFAULT 'open',
-                    imported_at DATETIME,
+                    imported_at {ts_type},
                     source_file VARCHAR
                 )
             """))
@@ -71,14 +73,14 @@ def run_migrations():
 
         # ── 3. Create gap_results table ────────────────────────────────────
         try:
-            conn.execute(text("""
+            conn.execute(text(f"""
                 CREATE TABLE IF NOT EXISTS gap_results (
                     id VARCHAR PRIMARY KEY,
                     regulatory_obligation_id VARCHAR,
                     company_obligation_id VARCHAR,
                     gap_type VARCHAR,
                     detail TEXT,
-                    computed_at DATETIME
+                    computed_at {ts_type}
                 )
             """))
             print("[MIGRATION v3] gap_results table ready.")
@@ -87,11 +89,11 @@ def run_migrations():
 
         # ── 4. Create workflow_state table ─────────────────────────────────
         try:
-            conn.execute(text("""
+            conn.execute(text(f"""
                 CREATE TABLE IF NOT EXISTS workflow_state (
                     id VARCHAR PRIMARY KEY,
                     state VARCHAR DEFAULT 'IDLE',
-                    updated_at DATETIME
+                    updated_at {ts_type}
                 )
             """))
             print("[MIGRATION v3] workflow_state table ready.")

@@ -168,3 +168,35 @@ def test_submit_review_action_async():
     assert response.json() == {"status": "resumed_async"}
     assert mock_db.commit.called
     routes_review_module._graph = None
+
+
+def test_submit_review_action_rejects_invalid_amendment_payload():
+    import app.api.routes_review as routes_review_module
+
+    routes_review_module._graph = None
+    fake_graph = MagicMock()
+    fake_graph.get_state.return_value = MagicMock(next=("human_review",))
+
+    app = FastAPI()
+    app.include_router(routes_review_module.router)
+    client = TestClient(app)
+
+    mock_db = MagicMock()
+    from app.db.database import get_db
+    app.dependency_overrides[get_db] = lambda: mock_db
+
+    with patch("app.api.routes_review.build_graph", return_value=fake_graph):
+        response = client.post(
+            "/review/t1/submit",
+            json={
+                "action": "edit",
+                "obligation_data": {
+                    "requirement": "Do X",
+                    "frequency": "not-a-valid-frequency",
+                    "evidence_type": "Policy doc",
+                },
+            },
+        )
+
+    assert response.status_code == 422
+    routes_review_module._graph = None

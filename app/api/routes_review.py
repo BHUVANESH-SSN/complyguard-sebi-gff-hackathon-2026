@@ -22,25 +22,51 @@ def _get_graph():
 
 
 def async_resume_graph(thread_id: str, action: str, obligation_data: dict = None):
+    from app.db.database import SessionLocal
     try:
         graph = build_graph()
         config = {"configurable": {"thread_id": thread_id}}
-        
+
         if action == "approve":
             decision = "approve"
         elif action == "reject":
             decision = "reject"
         elif action in ("edit", "amend"):
-            decision = f"amend:{json.dumps(obligation_data)}"
+            decision = f"amend:{json.dumps(obligation_data or {})}"
         else:
             decision = "approve"
-            
+
         graph.invoke(
             Command(resume={"decision": decision, "actor": "reviewer"}),
             config=config,
         )
+
+        db = SessionLocal()
+        try:
+            item = db.query(ReviewQueue).filter(ReviewQueue.id == thread_id).first()
+            if item:
+                item.status = (
+                    "approved" if action == "approve"
+                    else ("rejected" if action == "reject" else "edited")
+                )
+                if obligation_data:
+                    item.extracted_obligation = obligation_data
+                db.commit()
+        finally:
+            db.close()
     except Exception as e:
         print(f"[ERROR] Asynchronous resume failed for thread {thread_id}: {e}")
+        db = SessionLocal()
+        try:
+            item = db.query(ReviewQueue).filter(ReviewQueue.id == thread_id).first()
+            if item:
+                item.status = "resume_failed"
+                item.llm_explanation = f"Resume failed: {e}"
+                db.commit()
+        except Exception:
+            pass
+        finally:
+            db.close()
 
 
 @router.get("/review/queue")
@@ -80,12 +106,39 @@ def submit_review_action(
 
     is_paused = bool(graph.get_state(config).next)
 
+    # Validate amended payload fields when an editor submits an obligation edit
+    if payload.action in ("edit", "amend") and payload.obligation_data:
+        required_keys = {"requirement", "frequency", "evidence_type"}
+        if required_keys <= set(payload.obligation_data.keys()):
+            from app.graph.nodes import ExtractedObligation
+            try:
+                candidate = {
+                    "deadline_confidence": 1.0,
+                    "entity_confidence": 1.0,
+                    "evidence_confidence": 1.0,
+                    "overall_confidence": 1.0,
+                    **payload.obligation_data,
+                }
+                ExtractedObligation(**candidate)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Invalid obligation amendment: {exc}",
+                ) from exc
+
     # Try updating ReviewQueue table status if item exists
     item = None
     try:
         item = db.query(ReviewQueue).filter(ReviewQueue.id == thread_id).first()
         if item:
-            item.status = "approved" if payload.action == "approve" else ("rejected" if payload.action == "reject" else "edited")
+            if is_paused:
+                # Mark as resuming; async_resume_graph writes final status on completion
+                item.status = "resuming"
+            else:
+                item.status = (
+                    "approved" if payload.action == "approve"
+                    else ("rejected" if payload.action == "reject" else "edited")
+                )
             if payload.obligation_data:
                 item.extracted_obligation = payload.obligation_data
             db.commit()

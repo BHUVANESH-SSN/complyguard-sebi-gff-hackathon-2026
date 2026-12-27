@@ -1,0 +1,243 @@
+{
+  "description": "Golden benchmark dataset for RegOps AI V3 evaluation (synthetic SEBI-style obligations).",
+  "validation_cases": [
+    {
+      "id": "val-01",
+      "expected_status": "passed",
+      "payload": {
+        "requirement": "Maintain dual-redundant backup power at core trading centers.",
+        "frequency": "daily",
+        "evidence_type": "Generator health logs",
+        "deadline_rule": "immediate",
+        "deadline_confidence": 0.96,
+        "entity_confidence": 0.97,
+        "evidence_confidence": 0.95,
+        "overall_confidence": 0.96
+      }
+    },
+    {
+      "id": "val-02",
+      "expected_status": "passed",
+      "payload": {
+        "requirement": "Conduct half-yearly system redundancy audits.",
+        "frequency": "half-yearly",
+        "evidence_type": "Signed audit report PDF",
+        "deadline_rule": "half-yearly",
+        "deadline_confidence": 0.90,
+        "entity_confidence": 0.92,
+        "evidence_confidence": 0.89,
+        "overall_confidence": 0.90
+      }
+    },
+    {
+      "id": "val-03",
+      "expected_status": "passed",
+      "payload": {
+        "requirement": "Appoint a designated compliance officer.",
+        "frequency": "one-time",
+        "evidence_type": "Board resolution PDF",
+        "deadline_rule": "2026-12-31",
+        "deadline_confidence": 0.98,
+        "entity_confidence": 0.98,
+        "evidence_confidence": 0.97,
+        "overall_confidence": 0.98
+      }
+    },
+    {
+      "id": "val-04",
+      "expected_status": "passed",
+      "payload": {
+        "requirement": "Monitor unauthorized access attempts continuously via SIEM.",
+        "frequency": "continuous",
+        "evidence_type": "SIEM incident logs",
+        "deadline_rule": "monthly",
+        "deadline_confidence": 0.85,
+        "entity_confidence": 0.86,
+        "evidence_confidence": 0.84,
+        "overall_confidence": 0.85
+      }
+    },
+    {
+      "id": "val-05",
+      "expected_status": "failed",
+      "payload": {
+        "requirement": "Submit quarterly net-worth statement.",
+        "frequency": "quarterly",
+        "evidence_type": "CA certificate",
+        "deadline_rule": "quarterly",
+        "deadline_confidence": 0.72,
+        "entity_confidence": 0.70,
+        "evidence_confidence": 0.68,
+        "overall_confidence": 0.70
+      }
+    },
+    {
+      "id": "val-06",
+      "expected_status": "failed",
+      "payload": {
+        "requirement": "Submit investor grievance register.",
+        "frequency": "fortnightly",
+        "evidence_type": "Grievance CSV",
+        "deadline_rule": "monthly",
+        "deadline_confidence": 0.95,
+        "entity_confidence": 0.95,
+        "evidence_confidence": 0.95,
+        "overall_confidence": 0.95
+      }
+    },
+    {
+      "id": "val-07",
+      "expected_status": "failed",
+      "payload": {
+        "requirement": "   ",
+        "frequency": "annual",
+        "evidence_type": "Annual report",
+        "deadline_rule": "annual",
+        "deadline_confidence": 0.95,
+        "entity_confidence": 0.95,
+        "evidence_confidence": 0.95,
+        "overall_confidence": 0.95
+      }
+    },
+    {
+      "id": "val-08",
+      "expected_status": "failed",
+      "payload": {
+        "requirement": "Submit DR drill results.",
+        "frequency": "annual",
+        "evidence_type": "DR audit report",
+        "deadline_rule": "next-friday",
+        "deadline_confidence": 0.95,
+        "entity_confidence": 0.95,
+        "evidence_confidence": 0.95,
+        "overall_confidence": 0.95
+      }
+    }
+  ],
+  "gap_cases": [
+    {
+      "id": "gap-exact-met",
+      "expected_bucket": "met",
+      "regulatory": {
+        "id": "r1",
+        "requirement": "Maintain dual-redundant backup power generator at all core operations centers.",
+        "frequency": "daily",
+        "evidence_type": "Generator logs",
+        "deadline_rule": "immediate"
+      },
+      "company": {
+        "id": "c1",
+        "requirement": "Maintain dual-redundant backup power generator at all core operations centers.",
+        "frequency": "daily",
+        "evidence_type": "Generator logs",
+        "deadline_rule": "immediate",
+        "status": "met",
+        "due_date": "2027-01-15"
+      }
+    },
+    {
+      "id": "gap-freq-mismatch",
+      "expected_bucket": "modified",
+      "regulatory": {
+        "id": "r2",
+        "requirement": "Conduct concerted audits for all system redundancy facilities to verify switchover capabilities.",
+        "frequency": "quarterly",
+        "evidence_type": "System redundancy audit report",
+        "deadline_rule": "quarterly"
+      },
+      "company": {
+        "id": "c2",
+        "requirement": "Conduct concerted audits for all system redundancy facilities to verify switchover capabilities.",
+        "frequency": "half-yearly",
+        "evidence_type": "System redundancy audit report",
+        "deadline_rule": "half-yearly",
+        "status": "open",
+        "due_date": "2027-06-01"
+      }
+    },
+    {
+      "id": "gap-evidence-mismatch",
+      "expected_bucket": "modified",
+      "regulatory": {
+        "id": "r3",
+        "requirement": "Maintain minimum net worth certificate signed by a chartered accountant.",
+        "frequency": "annual",
+        "evidence_type": "CA signed certificate PDF",
+        "deadline_rule": "annual"
+      },
+      "company": {
+        "id": "c3",
+        "requirement": "Maintain minimum net worth certificate signed by a chartered accountant.",
+        "frequency": "annual",
+        "evidence_type": "Self-declared email confirmation",
+        "deadline_rule": "annual",
+        "status": "met",
+        "due_date": "2027-03-31"
+      }
+    },
+    {
+      "id": "gap-overdue",
+      "expected_bucket": "overdue",
+      "regulatory": {
+        "id": "r4",
+        "requirement": "Submit cyber security incident response drill summary to exchange portal.",
+        "frequency": "quarterly",
+        "evidence_type": "Incident drill summary PDF",
+        "deadline_rule": "quarterly"
+      },
+      "company": {
+        "id": "c4",
+        "requirement": "Submit cyber security incident response drill summary to exchange portal.",
+        "frequency": "quarterly",
+        "evidence_type": "Incident drill summary PDF",
+        "deadline_rule": "quarterly",
+        "status": "open",
+        "due_date": "2024-01-01"
+      }
+    },
+    {
+      "id": "gap-missing",
+      "expected_bucket": "missing",
+      "regulatory": {
+        "id": "r5",
+        "requirement": "Segregate client collateral across clearing corporation accounts daily.",
+        "frequency": "daily",
+        "evidence_type": "Collateral CSV report",
+        "deadline_rule": "daily"
+      },
+      "company": null
+    },
+    {
+      "id": "gap-pending",
+      "expected_bucket": "pending",
+      "regulatory": {
+        "id": "r6",
+        "requirement": "Disclose investor grievance redressal statistics on public website.",
+        "frequency": "monthly",
+        "evidence_type": "Website disclosure URL",
+        "deadline_rule": "monthly"
+      },
+      "company": {
+        "id": "c6",
+        "requirement": "Disclose investor grievance redressal statistics on public website.",
+        "frequency": "monthly",
+        "evidence_type": "Website disclosure URL",
+        "deadline_rule": "monthly",
+        "status": "open",
+        "due_date": "2099-12-31"
+      }
+    }
+  ],
+  "security_cases": [
+    {
+      "id": "xss-img-onerror",
+      "old_text": "Brokers shall report weekly.",
+      "new_text": "Brokers shall report <img src=x onerror=alert(1)> daily."
+    },
+    {
+      "id": "xss-script-tag",
+      "old_text": "Submit compliance certificate.",
+      "new_text": "Submit <script>alert('xss')</script> compliance certificate."
+    }
+  ]
+}

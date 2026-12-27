@@ -49,11 +49,16 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="RegOps AI API", lifespan=lifespan)
+app = FastAPI(title="RegOps AI API", version="3.0.0", lifespan=lifespan)
+
+_cors_origins_env = os.environ.get(
+    "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+)
+_cors_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -136,11 +141,18 @@ def readiness(db: Session = Depends(get_db)):
 @app.post("/upload")
 def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db)):
     os.makedirs("data/raw_pdfs", exist_ok=True)
-    file_path = f"data/raw_pdfs/{file.filename}"
+    safe_filename = os.path.basename(file.filename or "circular.pdf").strip()
+    if not safe_filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+    # Resolve inside data/raw_pdfs to prevent path traversal
+    raw_dir = os.path.abspath("data/raw_pdfs")
+    file_path = os.path.abspath(os.path.join(raw_dir, safe_filename))
+    if not file_path.startswith(raw_dir + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid filename.")
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    circular_id = os.path.splitext(file.filename)[0]
+    circular_id = os.path.splitext(safe_filename)[0]
 
     try:
         from unittest.mock import Mock
@@ -409,17 +421,19 @@ def import_obligations_csv(file: UploadFile = File(...), db: Session = Depends(g
         # Advance workflow state
         advance(WorkflowState.COMPANY_DATA_IMPORTED, db)
 
-        # Log audit entry
+        # Append hash-chained audit entry so tamper-evidence stays intact
         try:
-            audit = AuditTrail(
-                id=str(uuid.uuid4()),
+            from app.graph.nodes import _write_audit_entry
+            _write_audit_entry(
                 thread_id="company_import",
                 node_name="company_import",
-                action={"event": "Company obligations CSV imported", "count": imported_count, "file": file.filename},
+                action={
+                    "event": "Company obligations CSV imported",
+                    "count": imported_count,
+                    "file": os.path.basename(file.filename or "obligations.csv"),
+                },
                 actor="system",
             )
-            db.add(audit)
-            db.commit()
         except Exception:
             pass
 

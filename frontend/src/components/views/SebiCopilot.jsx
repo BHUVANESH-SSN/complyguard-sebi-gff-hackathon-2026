@@ -19,6 +19,8 @@ export default function SebiCopilot() {
     }
   ]);
   const [loading, setLoading] = useState(false);
+  const [lastProvider, setLastProvider] = useState(null);
+  const [lastLocalOnly, setLastLocalOnly] = useState(null);
   const chatEndRef = useRef(null);
 
   const scrollToBottom = () => {
@@ -45,22 +47,26 @@ export default function SebiCopilot() {
 
     try {
       const response = await queryCopilot(text);
+      if (response.provider) setLastProvider(response.provider);
+      if (typeof response.local_only === "boolean") setLastLocalOnly(response.local_only);
       setMessages(prev => [
         ...prev,
         {
           id: (Date.now() + 1).toString(),
           sender: "bot",
           text: response.answer,
-          sources: response.sources || []
+          sources: response.sources || [],
+          provider: response.provider || null
         }
       ]);
-    } catch (error) {
+    } catch (err) {
+      console.error("Copilot query failed:", err);
       setMessages(prev => [
         ...prev,
         {
           id: (Date.now() + 1).toString(),
           sender: "bot",
-          text: "I encountered an error querying the local database. Please check if the backend API and Ollama services are active.",
+          text: "I encountered an error querying the backend. Please verify the API service and configured LLM provider.",
           sources: []
         }
       ]);
@@ -80,13 +86,23 @@ export default function SebiCopilot() {
           <div>
             <h3 className="font-extrabold text-sm tracking-tight leading-none">RegOps Copilot</h3>
             <span className="text-[10px] text-violet-200 font-mono mt-1 inline-block">
-              Local RAG Engine (Gemma2:2B + Qdrant)
+              RAG Engine · {lastProvider || "Qdrant + Configured LLM"}
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2.5 py-0.5 text-[10px] font-mono text-emerald-300">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          Offline Secure Mode
+        <div className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-mono ${
+          lastLocalOnly || (lastProvider && lastProvider.startsWith("local:"))
+            ? "bg-emerald-500/20 border-emerald-400/30 text-emerald-300"
+            : "bg-amber-500/20 border-amber-300/30 text-amber-200"
+        }`}>
+          <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${
+            lastLocalOnly || (lastProvider && lastProvider.startsWith("local:")) ? "bg-emerald-400" : "bg-amber-300"
+          }`} />
+          {lastLocalOnly || (lastProvider && lastProvider.startsWith("local:"))
+            ? "Local Inference"
+            : lastProvider && lastProvider.startsWith("cloud:")
+              ? "Cloud LLM Mode"
+              : "Hybrid Mode"}
         </div>
       </div>
 

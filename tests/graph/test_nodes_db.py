@@ -60,10 +60,10 @@ def test_mapper_node_creates_new_obligation_and_task(db_session):
     assert kwargs["metadatas"][0]["obligation_id"] == obligation.id
 
 
-def test_mapper_node_updates_existing_obligation_when_amended(db_session):
+def test_mapper_node_versions_existing_obligation_when_amended(db_session):
     db_session.add(Obligation(id="obl-1", clause_id="clause-0", requirement="Old text",
                                frequency="annual", evidence_type="policy",
-                               deadline_rule="annual"))
+                               deadline_rule="annual", status="active"))
     db_session.commit()
 
     state = {
@@ -85,10 +85,16 @@ def test_mapper_node_updates_existing_obligation_when_amended(db_session):
          patch("app.graph.nodes.upsert_chunks"):
         mapper_node(state)
 
-    assert db_session.query(Obligation).count() == 1
-    obligation = db_session.query(Obligation).one()
-    assert obligation.id == "obl-1"
-    assert obligation.requirement == "Do X"
+    # V3 immutable lineage: old row is preserved & superseded; new row links back without cycles
+    assert db_session.query(Obligation).count() == 2
+    old = db_session.query(Obligation).filter(Obligation.id == "obl-1").one()
+    new = db_session.query(Obligation).filter(Obligation.id != "obl-1").one()
+    assert old.status == "superseded"
+    assert new.status == "active"
+    assert new.requirement == "Do X"
+    assert new.previous_obligation_id == "obl-1"
+    assert new.amended_obligation_id == "obl-1"
+    assert new.id != new.previous_obligation_id
 
 
 def test_mapper_node_skips_when_rejected(db_session):
