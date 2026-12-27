@@ -1,4 +1,9 @@
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const API_KEY = import.meta.env.VITE_API_KEY || '';
+
+const authHeaders = (extra = {}) => (
+    API_KEY ? { 'X-API-Key': API_KEY, ...extra } : { ...extra }
+);
 
 export const uploadCircular = async (file) => {
     const formData = new FormData();
@@ -6,9 +11,35 @@ export const uploadCircular = async (file) => {
     
     const response = await fetch(`${API_URL}/upload`, {
         method: 'POST',
+        headers: authHeaders(),
         body: formData,
     });
     if (!response.ok) throw new Error('Failed to upload circular');
+    return response.json();
+};
+
+export const uploadCircularAsync = async (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const response = await fetch(`${API_URL}/upload/async`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: formData,
+    });
+    if (!response.ok) throw new Error('Failed to queue circular upload');
+    return response.json();
+};
+
+export const getIngestionJob = async (jobId) => {
+    const response = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}`);
+    if (!response.ok) throw new Error('Failed to fetch ingestion job status');
+    return response.json();
+};
+
+export const verifyAuditChain = async () => {
+    const response = await fetch(`${API_URL}/audit_log/verify`);
+    if (!response.ok) throw new Error('Failed to verify audit chain');
     return response.json();
 };
 
@@ -18,6 +49,7 @@ export const importObligationsCsv = async (file) => {
     
     const response = await fetch(`${API_URL}/import/obligations`, {
         method: 'POST',
+        headers: authHeaders(),
         body: formData,
     });
     if (!response.ok) throw new Error('Failed to import CSV obligations');
@@ -98,9 +130,9 @@ export const getEvidence = async () => {
 export const addEvidence = async (obligationId, description) => {
     const response = await fetch(`${API_URL}/evidence`, {
         method: 'POST',
-        headers: {
+        headers: authHeaders({
             'Content-Type': 'application/json',
-        },
+        }),
         body: JSON.stringify({
             obligation_id: obligationId,
             description: description,
@@ -129,6 +161,7 @@ export const submitReviewDecision = async (threadId, decision, actor = "reviewer
     const url = `${API_URL}/review/${encodeURIComponent(threadId)}/decision?decision=${encodeURIComponent(decision)}&actor=${encodeURIComponent(actor)}`;
     const response = await fetch(url, {
         method: 'POST',
+        headers: authHeaders(),
     });
     if (!response.ok) throw new Error('Failed to submit review decision');
     return response.json();
@@ -152,9 +185,9 @@ export const submitReviewAction = async (threadId, action, obligationData = null
     }
     const response = await fetch(`${API_URL}/review/${encodeURIComponent(threadId)}/submit`, {
         method: 'POST',
-        headers: {
+        headers: authHeaders({
             'Content-Type': 'application/json',
-        },
+        }),
         body: JSON.stringify({
             action: action,
             obligation_data: obligationData,
@@ -194,13 +227,13 @@ export const queryCopilot = async (message) => {
 };
 
 export const resetDemo = async () => {
-    const response = await fetch(`${API_URL}/demo/reset`, { method: 'POST' });
+    const response = await fetch(`${API_URL}/demo/reset`, { method: 'POST', headers: authHeaders() });
     if (!response.ok) throw new Error('Failed to reset demo');
     return response.json();
 };
 
 export const seedDemo = async () => {
-    const response = await fetch(`${API_URL}/demo/seed`, { method: 'POST' });
+    const response = await fetch(`${API_URL}/demo/seed`, { method: 'POST', headers: authHeaders() });
     if (!response.ok) throw new Error('Failed to seed demo');
     return response.json();
 };

@@ -11,6 +11,13 @@ _exit_stack = ExitStack()
 _checkpointer = None
 
 
+def _allow_memory_fallback() -> bool:
+    raw = os.environ.get("ALLOW_MEMORY_CHECKPOINTER_FALLBACK")
+    if raw is not None:
+        return raw.strip().lower() in ("1", "true", "yes")
+    return os.environ.get("ENVIRONMENT", "development").strip().lower() != "production"
+
+
 def _get_checkpointer():
     global _checkpointer
     if _checkpointer is None:
@@ -26,7 +33,12 @@ def _get_checkpointer():
                     PostgresSaver.from_conn_string(conn_string)
                 )
                 _checkpointer.setup()
-            except Exception:
+            except Exception as exc:
+                if not _allow_memory_fallback():
+                    raise RuntimeError(
+                        "Postgres checkpointer initialization failed and "
+                        "ALLOW_MEMORY_CHECKPOINTER_FALLBACK is disabled in production."
+                    ) from exc
                 from langgraph.checkpoint.memory import MemorySaver
                 _checkpointer = MemorySaver()
     return _checkpointer

@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy.orm import Session
 from app.db.models import (
     Circular, Section, Clause, Obligation, Task, EvidenceLog, Evidence,
-    AuditTrail, CompanyObligation, WorkflowStateRecord, ReviewQueue, GapResult,
+    AuditTrail, CompanyObligation, WorkflowStateRecord, ReviewQueue, GapResult, IngestionJob,
     SOURCE_REGULATORY, SOURCE_COMPANY
 )
 from app.services.workflow_state import WorkflowState, set_state
@@ -22,6 +22,7 @@ def reset_demo(db: Session):
     db.query(AuditTrail).delete()
     db.query(ReviewQueue).delete()
     db.query(GapResult).delete()
+    db.query(IngestionJob).delete()
     db.query(CompanyObligation).delete()
     db.query(Obligation).delete()
     db.query(Clause).delete()

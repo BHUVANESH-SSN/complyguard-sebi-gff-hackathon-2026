@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from langgraph.types import Command
 
+from app.api.auth import require_api_key
 from app.db.database import get_db
 from app.db.models import ReviewQueue
 from app.graph.build_graph import build_graph
@@ -94,7 +95,7 @@ class ReviewActionPayload(BaseModel):
     obligation_data: dict = None
 
 
-@router.post("/review/{thread_id}/submit")
+@router.post("/review/{thread_id}/submit", dependencies=[Depends(require_api_key)])
 def submit_review_action(
     thread_id: str,
     payload: ReviewActionPayload,
@@ -159,7 +160,7 @@ def submit_review_action(
     )
 
 
-@router.post("/review/{thread_id}/decision")
+@router.post("/review/{thread_id}/decision", dependencies=[Depends(require_api_key)])
 def submit_decision(
     thread_id: str,
     decision: str,

@@ -127,33 +127,46 @@ Clause to analyze:
 """
 
 
-def extractor_node(state: ComplianceState) -> dict:
-    print(f"[PIPELINE] Entering extractor stage for clause {state.get('clause_id')}...")
+def _call_pipeline_llm(prompt: str, max_tokens: int = 800) -> str:
+    """Invoke Groq for structured pipeline calls, or local Ollama when LOCAL_ONLY=true."""
+    if os.environ.get("LOCAL_ONLY", "false").strip().lower() == "true":
+        from app.services.slm_analyzer import query_ollama
+        local_resp = query_ollama(prompt, max_length=max_tokens)
+        if not local_resp:
+            raise RuntimeError(
+                "LOCAL_ONLY=true is enabled, but local Ollama did not return a response."
+            )
+        return local_resp
+
     api_key = os.environ.get("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY environment variable is not set")
 
     client = Groq(api_key=api_key)
-    prompt = EXTRACTION_PROMPT.format(clause_text=state["raw_clause"])
-
-    response = None
-    start = time.time()
     for attempt in range(MAX_RETRIES):
         try:
             response = client.chat.completions.create(
                 model=GROQ_MODEL,
                 temperature=0,
-                max_tokens=800,
+                max_tokens=max_tokens,
                 messages=[{"role": "user", "content": prompt}],
             )
-            break
+            return response.choices[0].message.content
         except APIConnectionError:
             if attempt == MAX_RETRIES - 1:
                 raise
             time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError("LLM call exhausted retries without returning a response")
+
+
+def extractor_node(state: ComplianceState) -> dict:
+    print(f"[PIPELINE] Entering extractor stage for clause {state.get('clause_id')}...")
+    prompt = EXTRACTION_PROMPT.format(clause_text=state["raw_clause"])
+
+    start = time.time()
+    content = _call_pipeline_llm(prompt, max_tokens=800)
     metrics_collector.record_llm_latency(time.time() - start)
 
-    content = response.choices[0].message.content
     obligation = parse_json_robust(content)
     return {"extracted_obligation": obligation}
 
@@ -320,35 +333,16 @@ def differ_node(state: ComplianceState) -> dict:
         score = hit.get("score", 0.0)
         candidates_text += f"\nCandidate {idx+1} [Score: {score:.3f}]:\n- Obligation ID: {obligation_id}\n- Clause ID: {clause_id}\n- Text: {text}\n"
 
-    # Stage 2: Compare using LLM
-    api_key = os.environ.get("GROQ_API_KEY")
-    if not api_key:
-        raise RuntimeError("GROQ_API_KEY environment variable is not set")
-
-    client_groq = Groq(api_key=api_key)
+    # Stage 2: Compare using LLM (respects LOCAL_ONLY=true)
     prompt = COMPARISON_PROMPT.format(
         candidates_text=candidates_text,
         new_clause_text=state["raw_clause"]
     )
-    
-    response = None
+
     start_llm = time.time()
-    for attempt in range(MAX_RETRIES):
-        try:
-            response = client_groq.chat.completions.create(
-                model=GROQ_MODEL,
-                temperature=0,
-                max_tokens=800,
-                messages=[{"role": "user", "content": prompt}],
-            )
-            break
-        except APIConnectionError:
-            if attempt == MAX_RETRIES - 1:
-                raise
-            time.sleep(1.5 * (attempt + 1))
+    content = _call_pipeline_llm(prompt, max_tokens=800)
     metrics_collector.record_llm_latency(time.time() - start_llm)
-            
-    content = response.choices[0].message.content
+
     comparison = parse_json_robust(content)
     
     status_upper = comparison.get("status", "NEW").upper()

@@ -100,4 +100,26 @@ def run_migrations():
         except Exception as e:
             print(f"[MIGRATION v3 WARNING] workflow_state table: {e}")
 
+        # ── 5. Create ingestion_jobs table ─────────────────────────────────
+        try:
+            conn.execute(text(f"""
+                CREATE TABLE IF NOT EXISTS ingestion_jobs (
+                    id VARCHAR PRIMARY KEY,
+                    filename VARCHAR,
+                    circular_id VARCHAR,
+                    status VARCHAR DEFAULT 'queued',
+                    total_clauses INTEGER DEFAULT 0,
+                    processed_clauses INTEGER DEFAULT 0,
+                    pending_review INTEGER DEFAULT 0,
+                    error_count INTEGER DEFAULT 0,
+                    result TEXT,
+                    error TEXT,
+                    created_at {ts_type},
+                    updated_at {ts_type}
+                )
+            """))
+            print("[MIGRATION v3] ingestion_jobs table ready.")
+        except Exception as e:
+            print(f"[MIGRATION v3 WARNING] ingestion_jobs table: {e}")
+
     print("[MIGRATION v3] Done.")

@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.auth import require_api_key
 from app.db.database import get_db
 from app.services.workflow_state import WorkflowState, get_state, set_state, advance
 
@@ -55,7 +56,7 @@ class StateUpdate(BaseModel):
     state: str
 
 
-@router.post("/workflow-state")
+@router.post("/workflow-state", dependencies=[Depends(require_api_key)])
 def update_workflow_state(body: StateUpdate, db: Session = Depends(get_db)):
     try:
         new_state = WorkflowState(body.state)
@@ -66,14 +67,14 @@ def update_workflow_state(body: StateUpdate, db: Session = Depends(get_db)):
     return _capability_flags(new_state)
 
 
-@router.post("/workflow/finish")
+@router.post("/workflow/finish", dependencies=[Depends(require_api_key)])
 def workflow_finish(db: Session = Depends(get_db)):
     """User chose 'Finish' — regulatory baseline is complete."""
     state = advance(WorkflowState.REGULATORY_COMPLETE, db)
     return {"status": "regulatory_complete", **_capability_flags(state)}
 
 
-@router.post("/workflow/start-compliance")
+@router.post("/workflow/start-compliance", dependencies=[Depends(require_api_key)])
 def workflow_start_compliance(db: Session = Depends(get_db)):
     """User chose 'Continue to Compliance Analysis' — stay at REGULATORY_COMPLETE, unlock CSV upload."""
     state = get_state(db)

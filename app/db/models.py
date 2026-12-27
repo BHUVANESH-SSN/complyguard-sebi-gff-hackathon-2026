@@ -1,8 +1,13 @@
-from sqlalchemy import Column, String, Text, DateTime, ForeignKey, JSON, Float
+from sqlalchemy import Column, String, Text, DateTime, ForeignKey, JSON, Float, Integer
 from sqlalchemy.orm import relationship
 import datetime
 
 from app.db.database import Base
+
+
+def _utcnow_naive() -> datetime.datetime:
+    """Return timezone-neutral UTC datetime without deprecated utcnow()."""
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
 # Sentinel values for source_type on Obligation
 SOURCE_REGULATORY = "regulatory"
@@ -13,7 +18,7 @@ class Circular(Base):
     __tablename__ = "circulars"
     id = Column(String, primary_key=True)
     title = Column(String, nullable=True)
-    issue_date = Column(DateTime, default=datetime.datetime.utcnow)
+    issue_date = Column(DateTime, default=_utcnow_naive)
 
 
 class Section(Base):
@@ -78,7 +83,7 @@ class Evidence(Base):
     __tablename__ = "evidence"
     id = Column(String, primary_key=True)
     file_ref = Column(String)
-    submitted_at = Column(DateTime, default=datetime.datetime.utcnow)
+    submitted_at = Column(DateTime, default=_utcnow_naive)
     obligation_id = Column(String, ForeignKey("obligations.id"))
 
     obligation = relationship("Obligation", back_populates="evidence_items")
@@ -118,7 +123,7 @@ class EvidenceLog(Base):
     id = Column(String, primary_key=True)
     task_id = Column(String, ForeignKey("tasks.id"))
     file_ref = Column(String)
-    submitted_at = Column(DateTime, default=datetime.datetime.utcnow)
+    submitted_at = Column(DateTime, default=_utcnow_naive)
 
 
 class AuditTrail(Base):
@@ -128,7 +133,7 @@ class AuditTrail(Base):
     node_name = Column(String)
     action = Column(JSON)
     actor = Column(String)
-    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+    timestamp = Column(DateTime, default=_utcnow_naive)
     prev_hash = Column(String)
     hash = Column(String)
 
@@ -159,7 +164,7 @@ class CompanyObligation(Base):
     owner = Column(String, default="compliance")
     due_date = Column(DateTime, nullable=True)
     status = Column(String, default="open")  # open / met
-    imported_at = Column(DateTime, default=datetime.datetime.utcnow)
+    imported_at = Column(DateTime, default=_utcnow_naive)
     source_file = Column(String, nullable=True)
 
 
@@ -172,7 +177,7 @@ class GapResult(Base):
     # gap_type: 'missing' | 'modified' | 'extra' | 'met'
     gap_type = Column(String)
     detail = Column(Text, nullable=True)
-    computed_at = Column(DateTime, default=datetime.datetime.utcnow)
+    computed_at = Column(DateTime, default=_utcnow_naive)
 
 
 class WorkflowStateRecord(Base):
@@ -180,4 +185,21 @@ class WorkflowStateRecord(Base):
     __tablename__ = "workflow_state"
     id = Column(String, primary_key=True, default="current")
     state = Column(String, default="IDLE")
-    updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=_utcnow_naive)
+
+
+class IngestionJob(Base):
+    """Tracks asynchronous PDF circular ingestion & LangGraph pipeline jobs."""
+    __tablename__ = "ingestion_jobs"
+    id = Column(String, primary_key=True)
+    filename = Column(String)
+    circular_id = Column(String)
+    status = Column(String, default="queued")  # queued | running | completed | completed_with_errors | failed
+    total_clauses = Column(Integer, default=0)
+    processed_clauses = Column(Integer, default=0)
+    pending_review = Column(Integer, default=0)
+    error_count = Column(Integer, default=0)
+    result = Column(JSON, nullable=True)
+    error = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow_naive)
+    updated_at = Column(DateTime, default=_utcnow_naive, onupdate=_utcnow_naive)

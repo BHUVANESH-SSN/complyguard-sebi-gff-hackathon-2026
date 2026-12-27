@@ -10,20 +10,24 @@ load_dotenv()  # must run before importing app.db.database, which reads
 
 import uuid
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.auth import ensure_demo_allowed, require_admin_key, require_api_key
 from app.api.routes_review import router as review_router
 from app.api.routes_workflow import router as workflow_router
-from app.db.database import Base, engine, get_db
+from app.core.logging_config import logger
+from app.db.database import Base, SessionLocal, engine, get_db
 import app.db.models  # noqa: F401
 import time
+from app.services.audit_verifier import verify_audit_chain
 from app.services.metrics import metrics_collector
 from app.db.models import (
     AuditTrail, EvidenceLog, Obligation, Task, Circular, Section, Clause,
-    Evidence, Deadline, ApplicableEntity, CompanyObligation, GapResult,
+    Evidence, Deadline, ApplicableEntity, CompanyObligation, GapResult, IngestionJob,
     SOURCE_REGULATORY, SOURCE_COMPANY,
 )
 from app.embeddings.qdrant_client import find_by_obligation_id, get_client
@@ -49,7 +53,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="RegOps AI API", version="3.0.0", lifespan=lifespan)
+app = FastAPI(title="RegOps AI API", version="3.1.0", lifespan=lifespan)
 
 _cors_origins_env = os.environ.get(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
@@ -63,6 +67,46 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def request_context_and_security_headers(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    start = time.perf_counter()
+    response = await call_next(request)
+    latency_ms = round((time.perf_counter() - start) * 1000, 2)
+
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if not request.url.path.startswith("/health"):
+        response.headers["Cache-Control"] = "no-store"
+
+    logger.info(
+        "http_request",
+        extra={
+            "request_id": request_id,
+            "method": request.method,
+            "path": request.url.path,
+            "status_code": response.status_code,
+            "latency_ms": latency_ms,
+        },
+    )
+    return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    logger.exception(
+        "unhandled_exception",
+        extra={"request_id": request_id, "method": request.method, "path": request.url.path},
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "request_id": request_id},
+    )
 
 app.include_router(review_router)
 app.include_router(workflow_router)
@@ -138,50 +182,105 @@ def readiness(db: Session = Depends(get_db)):
 # Step 1 – Upload SEBI Circular → extract regulatory obligations
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/upload")
-def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db)):
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "25")) * 1024 * 1024
+
+
+def _save_and_validate_pdf(file: UploadFile) -> tuple[str, str, str]:
+    """Validate extension, size limit, PDF magic bytes, and path safety."""
     os.makedirs("data/raw_pdfs", exist_ok=True)
     safe_filename = os.path.basename(file.filename or "circular.pdf").strip()
     if not safe_filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
-    # Resolve inside data/raw_pdfs to prevent path traversal
+
     raw_dir = os.path.abspath("data/raw_pdfs")
     file_path = os.path.abspath(os.path.join(raw_dir, safe_filename))
     if not file_path.startswith(raw_dir + os.sep):
         raise HTTPException(status_code=400, detail="Invalid filename.")
+
+    header = file.file.read(5)
+    if header != b"%PDF-":
+        raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF document.")
+
+    total_written = len(header)
     with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+        buffer.write(header)
+        while True:
+            chunk = file.file.read(1024 * 1024)
+            if not chunk:
+                break
+            total_written += len(chunk)
+            if total_written > MAX_UPLOAD_BYTES:
+                buffer.close()
+                try:
+                    os.remove(file_path)
+                except OSError:
+                    pass
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File exceeds maximum allowed size ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB).",
+                )
+            buffer.write(chunk)
 
     circular_id = os.path.splitext(safe_filename)[0]
+    return file_path, safe_filename, circular_id
 
-    try:
-        from unittest.mock import Mock
-        if isinstance(extract_and_clean, Mock):
-            cleaned = extract_and_clean(file_path)
-            clauses = split_into_clauses(cleaned)
-            chunks = [{"text": cl, "page": 1, "section": "General", "clause": None, "parent": None, "type": "obligation", "confidence": 0.5} for cl in clauses]
-        else:
-            chunks = parse_pdf_structured(file_path)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=422, detail=f"PDF cleaning failed: {exc}"
-        ) from exc
+
+def _process_circular_file(
+    file_path: str,
+    safe_filename: str,
+    circular_id: str,
+    db: Session,
+    job: IngestionJob | None = None,
+) -> dict:
+    from unittest.mock import Mock
+    import datetime
+
+    if isinstance(extract_and_clean, Mock):
+        cleaned = extract_and_clean(file_path)
+        clauses = split_into_clauses(cleaned)
+        chunks = [
+            {
+                "text": cl,
+                "page": 1,
+                "section": "General",
+                "clause": None,
+                "parent": None,
+                "type": "obligation",
+                "confidence": 0.5,
+            }
+            for cl in clauses
+        ]
+    else:
+        chunks = parse_pdf_structured(file_path)
+
+    if job is not None:
+        job.total_clauses = len(chunks)
+        job.status = "running"
+        db.commit()
 
     if not chunks:
-        return {
+        payload = {
             "status": "success",
-            "filename": file.filename,
+            "filename": safe_filename,
             "circular_id": circular_id,
             "clauses_processed": 0,
             "results": [],
         }
+        if job is not None:
+            job.status = "completed"
+            job.result = payload
+            db.commit()
+        return payload
 
     # V2 Lineage pre-population
     try:
-        import datetime
         circular = db.query(Circular).filter(Circular.id == circular_id).first()
         if not circular:
-            circular = Circular(id=circular_id, title=circular_id, issue_date=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+            circular = Circular(
+                id=circular_id,
+                title=circular_id,
+                issue_date=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+            )
             db.add(circular)
             db.commit()
 
@@ -202,7 +301,7 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
                 id=clause_uuid,
                 clause_number=chunk.get("clause") or f"{idx}",
                 text=chunk["text"],
-                section_id=sec_id
+                section_id=sec_id,
             ))
             db.commit()
             clause_uuid_map[idx] = clause_uuid
@@ -215,13 +314,10 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
     graph = build_graph()
     results = []
     matched_obligation_ids = set()
+    is_mocked = isinstance(extract_and_clean, Mock)
 
     for i, chunk in enumerate(chunks):
         clause_id = f"clause-{i}"
-
-        from unittest.mock import Mock
-        is_mocked = isinstance(extract_and_clean, Mock)
-
         if is_mocked:
             state = {
                 "circular_id": circular_id,
@@ -230,7 +326,11 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
                 "heading": None,
             }
         else:
-            heading = f"Clause {chunk['clause']}: {chunk['section']}" if chunk.get("clause") else chunk.get("section")
+            heading = (
+                f"Clause {chunk['clause']}: {chunk['section']}"
+                if chunk.get("clause")
+                else chunk.get("section")
+            )
             if not heading:
                 heading = f"Clause {i}"
 
@@ -254,7 +354,7 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
         try:
             result = graph.invoke(state, config=config)
             metrics_collector.record_processing_time(time.time() - start_proc)
-        except GraphInterrupt as exc:
+        except GraphInterrupt:
             metrics_collector.record_processing_time(time.time() - start_proc)
             state_val = graph.get_state(config).values
             similarity_match = state_val.get("similarity_match") or {}
@@ -262,10 +362,18 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
             if obligation_id:
                 matched_obligation_ids.add(obligation_id)
             results.append({"clause_id": clause_id, "status": "pending_review"})
+            if job is not None:
+                job.processed_clauses = i + 1
+                job.pending_review += 1
+                db.commit()
             continue
         except Exception as exc:
             metrics_collector.record_processing_time(time.time() - start_proc)
             results.append({"clause_id": clause_id, "status": "error", "detail": str(exc)})
+            if job is not None:
+                job.processed_clauses = i + 1
+                job.error_count += 1
+                db.commit()
             continue
 
         if "__interrupt__" in result:
@@ -275,6 +383,10 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
             if obligation_id:
                 matched_obligation_ids.add(obligation_id)
             results.append({"clause_id": clause_id, "status": "pending_review"})
+            if job is not None:
+                job.processed_clauses = i + 1
+                job.pending_review += 1
+                db.commit()
             continue
 
         task = result.get("task")
@@ -291,13 +403,15 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
             "diff_status": result.get("diff_status"),
             "task": task,
         })
+        if job is not None:
+            job.processed_clauses = i + 1
+            db.commit()
 
     had_errors = any(r["status"] == "error" for r in results)
     superseded = []
     if not had_errors:
         superseded = mark_superseded_obligations(db, circular_id, matched_obligation_ids)
 
-    # Tag any newly-written obligations as regulatory (idempotent)
     try:
         db.query(Obligation).filter(
             Obligation.source_type == None  # noqa: E711
@@ -306,7 +420,6 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
     except Exception:
         db.rollback()
 
-    # Advance workflow state
     has_pending = any(r["status"] == "pending_review" for r in results)
     if has_pending:
         advance(WorkflowState.REVIEW_PENDING, db)
@@ -315,14 +428,115 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
     else:
         advance(WorkflowState.EXTRACTION_RUNNING, db)
 
-    return {
+    payload = {
         "status": "success",
-        "filename": file.filename,
+        "filename": safe_filename,
         "circular_id": circular_id,
         "clauses_processed": len(chunks),
         "results": results,
         "superseded_obligation_ids": superseded,
         "supersession_skipped_due_to_errors": had_errors,
+    }
+    if job is not None:
+        job.status = "completed_with_errors" if had_errors else "completed"
+        job.result = payload
+        db.commit()
+    return payload
+
+
+def _run_ingestion_job(job_id: str, file_path: str, safe_filename: str, circular_id: str) -> None:
+    db = SessionLocal()
+    try:
+        job = db.query(IngestionJob).filter(IngestionJob.id == job_id).first()
+        if not job:
+            return
+        _process_circular_file(file_path, safe_filename, circular_id, db, job=job)
+        logger.info("ingestion_job_completed", extra={"job_id": job_id})
+    except Exception as exc:
+        logger.exception("ingestion_job_failed", extra={"job_id": job_id})
+        try:
+            job = db.query(IngestionJob).filter(IngestionJob.id == job_id).first()
+            if job:
+                job.status = "failed"
+                job.error = str(exc)
+                db.commit()
+        except Exception:
+            db.rollback()
+    finally:
+        db.close()
+
+
+@app.post("/upload", dependencies=[Depends(require_api_key)])
+def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    file_path, safe_filename, circular_id = _save_and_validate_pdf(file)
+    try:
+        return _process_circular_file(file_path, safe_filename, circular_id, db)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"PDF cleaning failed: {exc}") from exc
+
+
+@app.post("/upload/async", status_code=202, dependencies=[Depends(require_api_key)])
+def upload_circular_async(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """Queue PDF circular ingestion asynchronously and return a trackable job ID."""
+    file_path, safe_filename, circular_id = _save_and_validate_pdf(file)
+    job_id = str(uuid.uuid4())
+    job = IngestionJob(
+        id=job_id,
+        filename=safe_filename,
+        circular_id=circular_id,
+        status="queued",
+    )
+    db.add(job)
+    db.commit()
+    background_tasks.add_task(_run_ingestion_job, job_id, file_path, safe_filename, circular_id)
+    return {"job_id": job_id, "status": "queued", "circular_id": circular_id, "filename": safe_filename}
+
+
+@app.get("/jobs")
+def list_jobs(db: Session = Depends(get_db)):
+    jobs = db.query(IngestionJob).order_by(IngestionJob.created_at.desc()).limit(50).all()
+    return [
+        {
+            "id": j.id,
+            "filename": j.filename,
+            "circular_id": j.circular_id,
+            "status": j.status,
+            "total_clauses": j.total_clauses,
+            "processed_clauses": j.processed_clauses,
+            "pending_review": j.pending_review,
+            "error_count": j.error_count,
+            "error": j.error,
+            "created_at": j.created_at.isoformat() if j.created_at else None,
+            "updated_at": j.updated_at.isoformat() if j.updated_at else None,
+        }
+        for j in jobs
+    ]
+
+
+@app.get("/jobs/{job_id}")
+def get_job(job_id: str, db: Session = Depends(get_db)):
+    j = db.query(IngestionJob).filter(IngestionJob.id == job_id).first()
+    if not j:
+        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found.")
+    return {
+        "id": j.id,
+        "filename": j.filename,
+        "circular_id": j.circular_id,
+        "status": j.status,
+        "total_clauses": j.total_clauses,
+        "processed_clauses": j.processed_clauses,
+        "pending_review": j.pending_review,
+        "error_count": j.error_count,
+        "result": j.result,
+        "error": j.error,
+        "created_at": j.created_at.isoformat() if j.created_at else None,
+        "updated_at": j.updated_at.isoformat() if j.updated_at else None,
     }
 
 
@@ -330,7 +544,7 @@ def upload_circular(file: UploadFile = File(...), db: Session = Depends(get_db))
 # Step 2 – Import Company Obligations CSV
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/import/obligations")
+@app.post("/import/obligations", dependencies=[Depends(require_api_key)])
 def import_obligations_csv(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """
     Import company obligations from CSV into the separate company_obligations table.
@@ -580,7 +794,7 @@ class EvidenceIn(BaseModel):
     description: str
 
 
-@app.post("/evidence")
+@app.post("/evidence", dependencies=[Depends(require_api_key)])
 def create_evidence(payload: EvidenceIn, db: Session = Depends(get_db)):
     task = db.query(Task).filter(Task.obligation_id == payload.obligation_id).first()
     if not task:
@@ -612,9 +826,10 @@ def create_evidence(payload: EvidenceIn, db: Session = Depends(get_db)):
 # Demo Control Routes
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/demo/reset")
+@app.post("/demo/reset", dependencies=[Depends(require_admin_key)])
 def demo_reset_endpoint(db: Session = Depends(get_db)):
     """Wipes all database records and resets state to IDLE."""
+    ensure_demo_allowed()
     from app.services.demo_seeder import reset_demo
     try:
         reset_demo(db)
@@ -623,9 +838,10 @@ def demo_reset_endpoint(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
-@app.post("/demo/seed")
+@app.post("/demo/seed", dependencies=[Depends(require_admin_key)])
 def demo_seed_endpoint(db: Session = Depends(get_db)):
     """Seeds the database with mock circulars, obligations, gap results, and audit trails."""
+    ensure_demo_allowed()
     from app.services.demo_seeder import seed_demo_full
     try:
         seed_demo_full(db)
@@ -662,11 +878,15 @@ def list_audit_log(db: Session = Depends(get_db)):
     return results
 
 
+@app.get("/audit_log/verify")
+def verify_audit_log_integrity(db: Session = Depends(get_db)):
+    """Cryptographically verify the SHA-256 hash chain across all AuditTrail rows."""
+    return verify_audit_chain(db)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Metrics
 # ─────────────────────────────────────────────────────────────────────────────
-
-from fastapi import Response
 
 
 @app.get("/metrics")
