@@ -12,8 +12,8 @@ jobs:
     env:
       ENVIRONMENT: development
       AUTH_ENABLED: "false"
-      DATABASE_URL: sqlite:///:memory:
-      QDRANT_URL: :memory:
+      DATABASE_URL: "sqlite:///:memory:"
+      QDRANT_URL: ":memory:"
       GAP_USE_EMBEDDINGS: "false"
     steps:
       - uses: actions/checkout@v4
